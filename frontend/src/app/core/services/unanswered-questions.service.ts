@@ -17,9 +17,11 @@ export class UnansweredQuestionsService {
   /** Open questions, for the sidebar badge — the page updates it on every load so it's never stale. */
   readonly openCountValue = signal(0);
 
-  list(status: UnansweredQuestionStatus, page: number, pageSize: number, search = ''): Observable<UnansweredQuestionPage> {
+  /** botId '' = all bots. */
+  list(status: UnansweredQuestionStatus, page: number, pageSize: number, search = '', botId = ''): Observable<UnansweredQuestionPage> {
     const params: Record<string, string> = { status, page: String(page), page_size: String(pageSize) };
     if (search.trim()) params['search'] = search.trim();
+    if (botId) params['bot_id'] = botId;
     return this.http.get<UnansweredQuestionPage>(this.base, { params });
   }
 

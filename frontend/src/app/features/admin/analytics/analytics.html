@@ -28,7 +28,18 @@
     <p class="error-text">{{ loadError() }}</p>
   } @else {
     <div class="card analytics__satisfaction-card">
-      <span class="analytics__card-label">{{ lang.translate('tenantAnalytics.satisfactionRate') }}</span>
+      <div class="analytics__satisfaction-head">
+        <span class="analytics__card-label">{{ lang.translate('tenantAnalytics.satisfactionRate') }}</span>
+        <!-- Only ratings know their bot, so only this card filters by bot. -->
+        @if (showBots()) {
+          <app-dropdown-select
+            class="analytics__bot-filter"
+            [options]="botFilterOptions()"
+            [value]="satisfactionBot()"
+            (valueChange)="setSatisfactionBot($event)"
+          />
+        }
+      </div>
       @if (satisfaction(); as s) {
         @if (s.total_rated > 0) {
           <span class="analytics__card-value">{{ s.satisfaction_rate }}%</span>

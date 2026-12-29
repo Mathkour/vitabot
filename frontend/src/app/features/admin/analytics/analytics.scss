@@ -104,6 +104,18 @@
 
 /* ── Cards ───────────────────────────────────────────────────── */
 
+.analytics__satisfaction-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.analytics__bot-filter {
+  min-width: 160px;
+}
+
 .analytics__card-label {
   font-size: 12px;
   font-weight: 600;

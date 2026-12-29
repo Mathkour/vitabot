@@ -22,9 +22,11 @@ export class AdminOverviewService {
     return this.http.get<DashboardSummary>(`${this.api}/dashboard/summary`, { params: { days } });
   }
 
-  feedback(status: FeedbackStatus, page: number, pageSize: number, search = ''): Observable<AnswerFeedbackPage> {
+  /** botId '' = all bots. */
+  feedback(status: FeedbackStatus, page: number, pageSize: number, search = '', botId = ''): Observable<AnswerFeedbackPage> {
     const params: Record<string, string | number> = { status, page, page_size: pageSize };
     if (search.trim()) params['search'] = search.trim();
+    if (botId) params['bot_id'] = botId;
     return this.http.get<AnswerFeedbackPage>(`${this.api}/answer-feedback`, { params });
   }
 

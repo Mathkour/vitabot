@@ -23,8 +23,10 @@ export class TenantAnalyticsService {
     return this.http.get<WeakAnswerEntry[]>(`${environment.apiBaseUrl}/analytics/weak-answers`, { params });
   }
 
-  getSatisfaction(days: number): Observable<SatisfactionStats> {
-    const params = new HttpParams().set('days', days);
+  /** botId '' = all bots. */
+  getSatisfaction(days: number, botId = ''): Observable<SatisfactionStats> {
+    let params = new HttpParams().set('days', days);
+    if (botId) params = params.set('bot_id', botId);
     return this.http.get<SatisfactionStats>(`${environment.apiBaseUrl}/analytics/satisfaction`, { params });
   }
 

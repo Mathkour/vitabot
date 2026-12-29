@@ -9,9 +9,12 @@ import {
   TopQuestionEntry,
   WeakAnswerEntry,
 } from '../../../core/models/tenant-analytics.models';
+import { Bot } from '../../../core/models/bot.models';
 import { AdminOverviewService, downloadCsv } from '../../../core/services/admin-overview.service';
+import { BotsService } from '../../../core/services/bots.service';
 import { LanguageService } from '../../../core/services/language.service';
 import { TenantAnalyticsService } from '../../../core/services/tenant-analytics.service';
+import { DropdownOption, DropdownSelect } from '../../../shared/dropdown-select/dropdown-select';
 
 type RangeOption = 7 | 30 | 90;
 
@@ -33,14 +36,24 @@ interface ChartGeometry {
 
 @Component({
   selector: 'app-analytics',
-  imports: [RouterLink],
+  imports: [RouterLink, DropdownSelect],
   templateUrl: './analytics.html',
   styleUrl: './analytics.scss',
 })
 export class Analytics implements OnInit {
   private readonly analyticsService = inject(TenantAnalyticsService);
   private readonly overview = inject(AdminOverviewService);
+  private readonly botsService = inject(BotsService);
   readonly lang = inject(LanguageService);
+
+  /** Satisfaction's bot filter ('' = all bots); the other cards' data doesn't record a bot. */
+  private readonly bots = signal<Bot[]>([]);
+  readonly showBots = computed(() => this.bots().length > 1);
+  readonly satisfactionBot = signal('');
+  readonly botFilterOptions = computed<DropdownOption[]>(() => [
+    { value: '', label: this.lang.translate('bots.filterAll') },
+    ...this.bots().map((b) => ({ value: b.id, label: b.name })),
+  ]);
 
   readonly range = signal<RangeOption>(7);
   readonly rangeOptions: RangeOption[] = [7, 30, 90];
@@ -103,7 +116,16 @@ export class Analytics implements OnInit {
   });
 
   ngOnInit(): void {
+    this.botsService.list().subscribe({ next: (res) => this.bots.set(res.bots), error: () => {} });
     this.load();
+  }
+
+  setSatisfactionBot(botId: string): void {
+    this.satisfactionBot.set(botId);
+    this.analyticsService.getSatisfaction(this.range(), botId).subscribe({
+      next: (s) => this.satisfaction.set(s),
+      error: () => {},
+    });
   }
 
   companyName(row: CompanyAnalyticsRow): string {
@@ -161,7 +183,7 @@ export class Analytics implements OnInit {
     forkJoin({
       topQuestions: this.analyticsService.getTopQuestions(days),
       weakAnswers: this.analyticsService.getWeakAnswers(days),
-      satisfaction: this.analyticsService.getSatisfaction(days),
+      satisfaction: this.analyticsService.getSatisfaction(days, this.satisfactionBot()),
       timeseries: this.analyticsService.getTimeseries(days, 'day'),
       // The per-company table is extra: if it fails the rest of the page still shows.
       companies: this.overview.companyAnalytics(days).pipe(catchError(() => of([] as CompanyAnalyticsRow[]))),
