@@ -7,6 +7,7 @@ export interface ConversationMessage {
 export interface ConversationSummary {
   conversation_id: string;
   started_at: string;
+  bot_id?: string;
   messages: ConversationMessage[];
 }
 

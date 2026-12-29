@@ -138,6 +138,12 @@ export const routes: Routes = [
           import('./features/admin/answer-feedback/answer-feedback').then((m) => m.AnswerFeedback),
       },
       {
+        // Several bots (Customer, CX Team, ...), each with its own content.
+        path: 'bots',
+        canActivate: [adminGuard],
+        loadComponent: () => import('./features/admin/bots/bots-page').then((m) => m.BotsPage),
+      },
+      {
         // Who changed what in the admin area.
         path: 'activity-log',
         canActivate: [adminGuard],

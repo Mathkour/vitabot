@@ -7,6 +7,23 @@
       }
     </div>
     <div class="chat__header-actions">
+      @if (bots.showSwitcher()) {
+        <div class="chat__bots" role="tablist" [attr.aria-label]="lang.translate('bots.switcherLabel')">
+          @for (bot of bots.myBots(); track bot.id) {
+            <button
+              type="button"
+              role="tab"
+              class="chat__bot"
+              [class.chat__bot--active]="bots.selectedBot()?.id === bot.id"
+              [attr.aria-selected]="bots.selectedBot()?.id === bot.id"
+              [disabled]="isLoading()"
+              (click)="switchBot(bot.id)"
+            >
+              {{ bot.name }}
+            </button>
+          }
+        </div>
+      }
       @if (!showEmptyState()) {
         <button
           type="button"
@@ -47,7 +64,7 @@
             <h2 class="welcome__title">{{ lang.translate('chat.welcomeTitle') }}</h2>
           </div>
         </div>
-        <p class="welcome__lead">{{ lang.translate('chat.welcomeText') }}</p>
+        <p class="welcome__lead" dir="auto">{{ welcomeLead() }}</p>
 
         @if (categories().length > 0) {
           <div class="welcome__topics" role="tablist" [attr.aria-label]="lang.translate('chat.browseTopics')">
@@ -355,6 +372,9 @@
                   {{ expandedHistoryIds().has(convo.conversation_id) ? 'expand_less' : 'expand_more' }}
                 </span>
                 <span class="chat__history-item-title">{{ convo.started_at | date: 'medium' }}</span>
+                @if (bots.showSwitcher() && botName(convo.bot_id)) {
+                  <span class="pill">{{ botName(convo.bot_id) }}</span>
+                }
                 <span class="pill pill-info">{{ convo.messages.length }}</span>
               </button>
 

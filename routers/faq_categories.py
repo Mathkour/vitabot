@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 import db
 from core.auth import get_current_tenant, require_admin, require_vita_care_tenant, VITA_CARE_TENANT_ID
+from services.bots import Bot, scope_args, scope_sql, viewer_bot
 
 router = APIRouter(tags=["faq-categories"])
 
@@ -101,13 +102,13 @@ async def list_faqs_admin(uncategorized: bool = False, tenant_id: str = Depends(
     async with db.tenant_connection(tenant_id) as conn:
         if uncategorized:
             rows = await conn.fetch(
-                "SELECT id, question, answer, question_ar, answer_ar, category_id FROM faq_items "
+                "SELECT id, question, answer, question_ar, answer_ar, category_id, bot_ids FROM faq_items "
                 "WHERE tenant_id = $1 AND category_id IS NULL ORDER BY created_at",
                 tenant_id,
             )
         else:
             rows = await conn.fetch(
-                "SELECT id, question, answer, question_ar, answer_ar, category_id FROM faq_items "
+                "SELECT id, question, answer, question_ar, answer_ar, category_id, bot_ids FROM faq_items "
                 "WHERE tenant_id = $1 ORDER BY created_at",
                 tenant_id,
             )
@@ -124,13 +125,13 @@ async def list_error_solutions_admin(
     async with db.tenant_connection(tenant_id) as conn:
         if uncategorized:
             rows = await conn.fetch(
-                "SELECT id, error_text, solution_text, error_text_ar, solution_text_ar, category_id "
+                "SELECT id, error_text, solution_text, error_text_ar, solution_text_ar, category_id, bot_ids "
                 "FROM error_solutions WHERE tenant_id = $1 AND category_id IS NULL ORDER BY created_at",
                 tenant_id,
             )
         else:
             rows = await conn.fetch(
-                "SELECT id, error_text, solution_text, error_text_ar, solution_text_ar, category_id "
+                "SELECT id, error_text, solution_text, error_text_ar, solution_text_ar, category_id, bot_ids "
                 "FROM error_solutions WHERE tenant_id = $1 ORDER BY created_at",
                 tenant_id,
             )
@@ -141,7 +142,7 @@ def _is_vita_care(tenant_id: str) -> bool:
     return str(tenant_id) == str(VITA_CARE_TENANT_ID)
 
 
-async def _error_solution_count(conn, tenant_id: str, category_id) -> int:
+async def _error_solution_count(conn, tenant_id: str, category_id, bot: Bot | None = None) -> int:
     """0 if not Vita Care, or if migrations/007 hasn't added category_id to
     error_solutions yet on this environment — same degrade-gracefully
     reasoning as the try/except blocks elsewhere in this file."""
@@ -149,8 +150,9 @@ async def _error_solution_count(conn, tenant_id: str, category_id) -> int:
         return 0
     try:
         return await conn.fetchval(
-            "SELECT count(*) FROM error_solutions WHERE category_id = $1 AND tenant_id = $2",
-            category_id, tenant_id,
+            "SELECT count(*) FROM error_solutions WHERE category_id = $1 AND tenant_id = $2 AND "
+            + scope_sql("bot_ids", 3, 4),
+            category_id, tenant_id, *scope_args(bot),
         )
     except asyncpg.UndefinedColumnError:
         return 0
@@ -162,6 +164,7 @@ async def list_faq_grouped(
     page: int = 1,
     page_size: int = 10,
     tenant_id: str = Depends(get_current_tenant),
+    bot: Bot | None = Depends(viewer_bot),
 ):
     """Member-facing FAQ listing, in two modes:
 
@@ -188,10 +191,11 @@ async def list_faq_grouped(
             summaries = []
             for c in categories:
                 faq_count = await conn.fetchval(
-                    "SELECT count(*) FROM faq_items WHERE category_id = $1 AND tenant_id = $2",
-                    c["id"], tenant_id,
+                    "SELECT count(*) FROM faq_items WHERE category_id = $1 AND tenant_id = $2 AND "
+                    + scope_sql("bot_ids", 3, 4),
+                    c["id"], tenant_id, *scope_args(bot),
                 )
-                total = faq_count + await _error_solution_count(conn, tenant_id, c["id"])
+                total = faq_count + await _error_solution_count(conn, tenant_id, c["id"], bot)
                 if total == 0:
                     continue
                 summaries.append({
@@ -212,16 +216,17 @@ async def list_faq_grouped(
 
         rows = await conn.fetch(
             "SELECT id, question, answer, question_ar, answer_ar, created_at, 'faq' AS source "
-            "FROM faq_items WHERE category_id = $1 AND tenant_id = $2",
-            category_id, tenant_id,
+            "FROM faq_items WHERE category_id = $1 AND tenant_id = $2 AND " + scope_sql("bot_ids", 3, 4),
+            category_id, tenant_id, *scope_args(bot),
         )
         if _is_vita_care(tenant_id):
             try:
                 rows += await conn.fetch(
                     "SELECT id, error_text AS question, solution_text AS answer, "
                     "error_text_ar AS question_ar, solution_text_ar AS answer_ar, created_at, "
-                    "'error_solution' AS source FROM error_solutions WHERE category_id = $1 AND tenant_id = $2",
-                    category_id, tenant_id,
+                    "'error_solution' AS source FROM error_solutions WHERE category_id = $1 AND tenant_id = $2 AND "
+                    + scope_sql("bot_ids", 3, 4),
+                    category_id, tenant_id, *scope_args(bot),
                 )
             except asyncpg.UndefinedColumnError:
                 pass  # migrations/007 not applied yet — FAQ-only for now
@@ -255,7 +260,10 @@ async def list_faq_grouped(
 
 
 @router.get("/faq/search-corpus")
-async def faq_search_corpus(tenant_id: str = Depends(get_current_tenant)):
+async def faq_search_corpus(
+    tenant_id: str = Depends(get_current_tenant),
+    bot: Bot | None = Depends(viewer_bot),
+):
     """Every categorized FAQ (and, for Vita Care, categorized Error Solution)
     as a flat, unpaginated list — fetched lazily by the frontend only once
     the member actually starts typing into search, so client-side fuzzy
@@ -265,8 +273,8 @@ async def faq_search_corpus(tenant_id: str = Depends(get_current_tenant)):
     async with db.tenant_connection(tenant_id) as conn:
         rows = await conn.fetch(
             "SELECT id, question, answer, question_ar, answer_ar, created_at, 'faq' AS source "
-            "FROM faq_items WHERE tenant_id = $1 AND category_id IS NOT NULL",
-            tenant_id,
+            "FROM faq_items WHERE tenant_id = $1 AND category_id IS NOT NULL AND " + scope_sql("bot_ids", 2, 3),
+            tenant_id, *scope_args(bot),
         )
         if _is_vita_care(tenant_id):
             try:
@@ -274,8 +282,8 @@ async def faq_search_corpus(tenant_id: str = Depends(get_current_tenant)):
                     "SELECT id, error_text AS question, solution_text AS answer, "
                     "error_text_ar AS question_ar, solution_text_ar AS answer_ar, created_at, "
                     "'error_solution' AS source FROM error_solutions "
-                    "WHERE tenant_id = $1 AND category_id IS NOT NULL",
-                    tenant_id,
+                    "WHERE tenant_id = $1 AND category_id IS NOT NULL AND " + scope_sql("bot_ids", 2, 3),
+                    tenant_id, *scope_args(bot),
                 )
             except asyncpg.UndefinedColumnError:
                 pass

@@ -16,10 +16,11 @@ import os
 import uuid
 from dataclasses import dataclass
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Query, Request
+from fastapi.security import HTTPAuthorizationCredentials
 
 import db
-from core.auth import get_current_role, get_current_tenant, get_current_user_id
+from core.auth import bearer_scheme, get_current_role, get_current_tenant, get_current_user_id
 
 
 def multi_bot_enabled() -> bool:
@@ -109,9 +110,10 @@ def scope_args(bot: Bot | None) -> tuple[str | None, bool]:
 
 
 async def viewer_bot(
+    request: Request,
     bot_id: str | None = Query(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     tenant_id: str = Depends(get_current_tenant),
-    user_id: str = Depends(get_current_user_id),
     role: str = Depends(get_current_role),
 ) -> Bot | None:
     """The bot whose content a member-facing list (categories, FAQ, videos,
@@ -123,6 +125,7 @@ async def viewer_bot(
         return None
     if role in ("admin", "superadmin") and not bot_id:
         return None
+    user_id = await get_current_user_id(request, credentials)
     async with db.tenant_connection(tenant_id) as conn:
         return await resolve_chat_bot(conn, tenant_id, user_id, bot_id)
 

@@ -10,10 +10,11 @@ import { Pagination } from '../../../shared/pagination/pagination';
 
 const PAGE_SIZE = 30;
 const SEARCH_DEBOUNCE_MS = 350;
-const AREAS = ['document', 'category', 'media', 'faq', 'error_solution', 'question', 'feedback', 'user', 'company', 'ticket'];
+const AREAS = ['document', 'category', 'media', 'faq', 'error_solution', 'question', 'feedback', 'user', 'company', 'ticket', 'bot'];
 const AREA_ICONS: Record<string, string> = {
   document: 'description', category: 'folder', media: 'perm_media', faq: 'help_center', error_solution: 'build',
   question: 'contact_support', feedback: 'thumb_down', user: 'person', company: 'domain', ticket: 'confirmation_number',
+  bot: 'smart_toy', content: 'tune',
 };
 
 /** Who changed what in the admin area, newest first. */

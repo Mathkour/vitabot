@@ -1,14 +1,19 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Bot, BotContentKind } from '../../../core/models/bot.models';
 import { ErrorSolutionItem } from '../../../core/models/error-solution.models';
 import { FaqCategory, FaqItem } from '../../../core/models/faq.models';
+import { BotsService, effectiveBotIds } from '../../../core/services/bots.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { ErrorSolutionsService } from '../../../core/services/error-solutions.service';
 import { FaqCategoryService } from '../../../core/services/faq-category.service';
 import { FaqService } from '../../../core/services/faq.service';
 import { LanguageService } from '../../../core/services/language.service';
 import { TenantThemeService } from '../../../core/services/tenant-theme.service';
+import { BotPicker } from '../../../shared/bot-picker/bot-picker';
+import { BotTags } from '../../../shared/bot-tags/bot-tags';
+import { DropdownOption, DropdownSelect } from '../../../shared/dropdown-select/dropdown-select';
 import { Pagination } from '../../../shared/pagination/pagination';
 
 const PAGE_SIZE = 10;
@@ -18,7 +23,7 @@ type FaqAdminTab = 'faq' | 'categories' | 'errorSolutions';
 
 @Component({
   selector: 'app-faq',
-  imports: [FormsModule, Pagination],
+  imports: [FormsModule, Pagination, BotPicker, BotTags, DropdownSelect],
   templateUrl: './faq.html',
   styleUrl: './faq.scss',
 })
@@ -26,6 +31,7 @@ export class Faq implements OnInit {
   private readonly faqService = inject(FaqService);
   private readonly faqCategoryService = inject(FaqCategoryService);
   private readonly errorSolutionsService = inject(ErrorSolutionsService);
+  private readonly botsService = inject(BotsService);
   private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly tenantTheme = inject(TenantThemeService);
   readonly lang = inject(LanguageService);
@@ -48,11 +54,53 @@ export class Faq implements OnInit {
   );
 
   readonly page = signal(1);
-  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.items().length / PAGE_SIZE)));
+  private readonly filteredItems = computed(() => this.items().filter((i) => this.inBotFilter(i.bot_ids)));
+  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.filteredItems().length / PAGE_SIZE)));
   readonly pagedItems = computed(() => {
     const start = (this.page() - 1) * PAGE_SIZE;
-    return this.items().slice(start, start + PAGE_SIZE);
+    return this.filteredItems().slice(start, start + PAGE_SIZE);
   });
+
+  // ── Bots (only shown once there is more than one bot) ──
+
+  readonly allBots = signal<Bot[]>([]);
+  readonly showBots = computed(() => this.allBots().length > 1);
+  /** "Available in" for new entries and Excel imports. */
+  readonly newBotIds = signal<string[]>([]);
+  /** List filter: '' = all bots. */
+  readonly botFilter = signal('');
+  readonly botFilterOptions = computed<DropdownOption[]>(() => [
+    { value: '', label: this.lang.translate('bots.filterAll') },
+    ...this.allBots().map((b) => ({ value: b.id, label: b.name })),
+  ]);
+
+  private inBotFilter(botIds: string[] | undefined): boolean {
+    const filter = this.botFilter();
+    return !filter || effectiveBotIds(botIds, this.allBots()).includes(filter);
+  }
+
+  private botIdsForNewContent(): string[] | undefined {
+    return this.showBots() && this.newBotIds().length ? this.newBotIds() : undefined;
+  }
+
+  /** New entries always go to at least one bot: the last one can't be unticked. */
+  setNewBotIds(ids: string[]): void {
+    if (ids.length) this.newBotIds.set(ids);
+  }
+
+  setBotFilter(value: string): void {
+    this.botFilter.set(value);
+    this.page.set(1);
+    this.esPage.set(1);
+  }
+
+  onBotsChanged(kind: BotContentKind, id: string, botIds: string[]): void {
+    if (kind === 'faq_items') {
+      this.items.update((list) => list.map((i) => (i.id === id ? { ...i, bot_ids: botIds } : i)));
+    } else {
+      this.esItems.update((list) => list.map((i) => (i.id === id ? { ...i, bot_ids: botIds } : i)));
+    }
+  }
 
   readonly newQuestion = signal('');
   readonly newAnswer = signal('');
@@ -105,10 +153,11 @@ export class Faq implements OnInit {
   readonly esLoadError = signal<string | null>(null);
 
   readonly esPage = signal(1);
-  readonly esTotalPages = computed(() => Math.max(1, Math.ceil(this.esItems().length / PAGE_SIZE)));
+  private readonly esFilteredItems = computed(() => this.esItems().filter((i) => this.inBotFilter(i.bot_ids)));
+  readonly esTotalPages = computed(() => Math.max(1, Math.ceil(this.esFilteredItems().length / PAGE_SIZE)));
   readonly esPagedItems = computed(() => {
     const start = (this.esPage() - 1) * PAGE_SIZE;
-    return this.esItems().slice(start, start + PAGE_SIZE);
+    return this.esFilteredItems().slice(start, start + PAGE_SIZE);
   });
 
   /** When true, `esItems` holds only GET /admin/error-solutions?uncategorized=true results. */
@@ -141,6 +190,14 @@ export class Faq implements OnInit {
   ngOnInit(): void {
     this.load();
     this.loadCategories();
+    this.botsService.list().subscribe({
+      next: (res) => {
+        this.allBots.set(res.bots);
+        const main = res.bots.find((b) => b.is_default);
+        if (main) this.newBotIds.set([main.id]);
+      },
+      error: () => this.allBots.set([]),
+    });
     if (this.showErrorSolutionsTab()) {
       this.esLoad();
     }
@@ -180,7 +237,7 @@ export class Faq implements OnInit {
     this.isAdding.set(true);
     this.addError.set(null);
 
-    this.faqService.create(question, answer, this.newCategoryId() || null, questionAr, answerAr).subscribe({
+    this.faqService.create(question, answer, this.newCategoryId() || null, questionAr, answerAr, this.botIdsForNewContent()).subscribe({
       next: () => {
         this.isAdding.set(false);
         this.newQuestion.set('');
@@ -302,7 +359,7 @@ export class Faq implements OnInit {
     this.esIsAdding.set(true);
     this.esAddError.set(null);
 
-    this.errorSolutionsService.create(errorText, solutionText, this.esNewCategoryId() || null).subscribe({
+    this.errorSolutionsService.create(errorText, solutionText, this.esNewCategoryId() || null, this.botIdsForNewContent()).subscribe({
       next: () => {
         this.esIsAdding.set(false);
         this.esNewErrorText.set('');
@@ -417,7 +474,7 @@ export class Faq implements OnInit {
     this.esImportError.set(null);
     this.esImportResultMessage.set(null);
 
-    this.errorSolutionsService.importExcel(file).subscribe({
+    this.errorSolutionsService.importExcel(file, this.botIdsForNewContent()).subscribe({
       next: (res) => {
         this.esIsImporting.set(false);
         this.esImportFile.set(null);

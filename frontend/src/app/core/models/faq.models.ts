@@ -6,6 +6,8 @@ export interface FaqItem {
   answer_ar?: string | null;
   category_id?: string | null;
   source?: 'faq' | 'error_solution';
+  /** Bots that use this entry; empty = the main bot. */
+  bot_ids?: string[];
 }
 
 export interface FaqCategory {

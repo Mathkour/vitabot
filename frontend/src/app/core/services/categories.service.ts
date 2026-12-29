@@ -12,8 +12,11 @@ export class CategoriesService {
     return this.http.get<Category[]>(`${environment.apiBaseUrl}/categories`);
   }
 
-  listPublished(): Observable<Category[]> {
-    return this.http.get<Category[]>(`${environment.apiBaseUrl}/categories/published`);
+  /** botId: only topics with content in that bot (member chat). */
+  listPublished(botId?: string | null): Observable<Category[]> {
+    return this.http.get<Category[]>(`${environment.apiBaseUrl}/categories/published`, {
+      params: botId ? { bot_id: botId } : {},
+    });
   }
 
   create(name: string): Observable<Category> {

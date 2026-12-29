@@ -2,14 +2,17 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import * as XLSX from 'xlsx';
+import { Bot } from '../../../core/models/bot.models';
 import { Company } from '../../../core/models/company.models';
 import { CompanyUser, ImportPreviewResponse } from '../../../core/models/user.models';
 import { AuthService } from '../../../core/services/auth.service';
+import { BotsService, effectiveBotIds } from '../../../core/services/bots.service';
 import { CompanyService } from '../../../core/services/company.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { LanguageService } from '../../../core/services/language.service';
 import { UsersService } from '../../../core/services/users.service';
 import { PasswordToggleDirective } from '../../../shared/directives/password-toggle.directive';
+import { BotPicker } from '../../../shared/bot-picker/bot-picker';
 import { DropdownOption, DropdownSelect } from '../../../shared/dropdown-select/dropdown-select';
 import { Pagination } from '../../../shared/pagination/pagination';
 
@@ -18,7 +21,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 
 @Component({
   selector: 'app-users',
-  imports: [ReactiveFormsModule, FormsModule, Pagination, PasswordToggleDirective, DropdownSelect],
+  imports: [ReactiveFormsModule, FormsModule, Pagination, PasswordToggleDirective, DropdownSelect, BotPicker],
   templateUrl: './users.html',
   styleUrl: './users.scss',
 })
@@ -27,6 +30,7 @@ export class Users implements OnInit {
   private readonly authService = inject(AuthService);
   private readonly usersService = inject(UsersService);
   private readonly companyService = inject(CompanyService);
+  private readonly botsService = inject(BotsService);
   private readonly confirmDialog = inject(ConfirmDialogService);
   readonly lang = inject(LanguageService);
   private searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -112,7 +116,57 @@ export class Users implements OnInit {
         next: (companies) => this.companies.set(companies),
         error: () => this.companies.set([]),
       });
+      this.botsService.list().subscribe({
+        next: (res) => this.allBots.set(res.bots),
+        error: () => this.allBots.set([]),
+      });
     }
+  }
+
+  // ── Bots each user may chat with (only shown once there is more than one bot) ──
+
+  readonly allBots = signal<Bot[]>([]);
+  readonly showBots = computed(() => this.isTenantAdmin() && this.allBots().length > 1);
+  readonly editingBotsUserId = signal<string | null>(null);
+  readonly editingBotIds = signal<string[]>([]);
+  readonly isSavingBots = signal(false);
+  readonly botsError = signal<string | null>(null);
+
+  userBotNames(user: CompanyUser): string[] {
+    const ids = effectiveBotIds(user.bot_ids, this.allBots());
+    return this.allBots().filter((b) => ids.includes(b.id)).map((b) => b.name);
+  }
+
+  startEditBots(user: CompanyUser): void {
+    this.editingBotIds.set(effectiveBotIds(user.bot_ids, this.allBots()));
+    this.botsError.set(null);
+    this.editingBotsUserId.set(user.id);
+  }
+
+  cancelEditBots(): void {
+    this.editingBotsUserId.set(null);
+  }
+
+  saveEditBots(user: CompanyUser): void {
+    if (this.isSavingBots()) return;
+    const ids = this.editingBotIds();
+    if (ids.length === 0) {
+      this.botsError.set(this.lang.translate('bots.chooseOne'));
+      return;
+    }
+    this.isSavingBots.set(true);
+    this.botsService.setUserBots(user.id, ids).subscribe({
+      next: (res) => {
+        this.isSavingBots.set(false);
+        this.users.update((list) => list.map((u) => (u.id === user.id ? { ...u, bot_ids: res.bot_ids } : u)));
+        this.cancelEditBots();
+      },
+      error: (err: HttpErrorResponse) => {
+        this.isSavingBots.set(false);
+        const detail = err.error?.detail;
+        this.botsError.set(typeof detail === 'string' ? detail : this.lang.translate('common.somethingWrong'));
+      },
+    });
   }
 
   onSearchChange(value: string): void {

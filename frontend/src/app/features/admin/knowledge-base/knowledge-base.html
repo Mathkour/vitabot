@@ -159,6 +159,20 @@
         </div>
 
         @if (activeTab() === 'manage') {
+          @if (showBots()) {
+            <div class="kb__bots-bar">
+              <span class="kb__bots-label">
+                <span class="material-symbols-outlined">smart_toy</span>
+                {{ lang.translate('bots.availableIn') }}
+              </span>
+              <app-bot-picker
+                [bots]="allBots()"
+                [value]="newBotIds()"
+                [label]="lang.translate('bots.availableIn')"
+                (valueChange)="setNewBotIds($event)"
+              />
+            </div>
+          }
           <!-- Document upload: full width -->
           <div class="card kb__upload-card kb__upload-card--file">
             <div class="kb__upload-card-hd">
@@ -424,6 +438,20 @@
             </div>
           </section>
         } @else {
+          @if (showBots()) {
+            <div class="kb__bots-bar">
+              <span class="kb__bots-label">
+                <span class="material-symbols-outlined">filter_list</span>
+                {{ lang.translate('bots.filter') }}
+              </span>
+              <app-dropdown-select
+                class="kb__bots-filter"
+                [options]="botFilterOptions()"
+                [value]="libraryBotFilter()"
+                (valueChange)="setLibraryBotFilter($event)"
+              />
+            </div>
+          }
           <!-- Library sub-tabs -->
           <div class="kb__subtabs">
             <button
@@ -549,6 +577,9 @@
                           <span class="pill kb__status-pill {{ statusPillClass(doc.status) }}">
                             {{ doc.status }}
                           </span>
+                          @if (showBots()) {
+                            <app-bot-tags [bots]="allBots()" [botIds]="doc.bot_ids" kind="documents" [itemId]="doc.id" (changed)="onBotsChanged('documents', doc.id, $event)" />
+                          }
                           <button
                             type="button"
                             class="kb__delete-btn"
@@ -753,6 +784,9 @@
                             <span class="kb__item-name">{{ item | displayName: lang.lang() }}</span>
                           }
                           <span class="kb__item-desc">{{ lang.lang() === 'ar' && item.description_ar ? item.description_ar : item.description }}</span>
+                          @if (showBots()) {
+                            <app-bot-tags [bots]="allBots()" [botIds]="item.bot_ids" kind="media" [itemId]="item.id" (changed)="onBotsChanged('media', item.id, $event)" />
+                          }
                         </div>
                         @if (editingMediaId() === item.id) {
                           <button
@@ -854,6 +888,9 @@
                             <span class="kb__item-name">{{ item | displayName: lang.lang() }}</span>
                           }
                           <span class="kb__item-desc">{{ lang.lang() === 'ar' && item.description_ar ? item.description_ar : item.description }}</span>
+                          @if (showBots()) {
+                            <app-bot-tags [bots]="allBots()" [botIds]="item.bot_ids" kind="media" [itemId]="item.id" (changed)="onBotsChanged('media', item.id, $event)" />
+                          }
                         </div>
                         @if (editingMediaId() === item.id) {
                           <button
@@ -968,6 +1005,9 @@
                             <span class="kb__item-name">{{ item | displayName: lang.lang() }}</span>
                           }
                           <span class="kb__item-desc">{{ lang.lang() === 'ar' && item.description_ar ? item.description_ar : item.description }}</span>
+                          @if (showBots()) {
+                            <app-bot-tags [bots]="allBots()" [botIds]="item.bot_ids" kind="media" [itemId]="item.id" (changed)="onBotsChanged('media', item.id, $event)" />
+                          }
 
                           <div class="kb__link-card-footer">
                             <span class="pill pill-info kb__type-badge">{{ linkTypeLabel(item.link_type) }}</span>
@@ -1112,6 +1152,9 @@
                               <span class="material-symbols-outlined kb__sq-ai-icon">auto_awesome</span>
                               {{ lang.translate('kb.answeredByAI') }}
                             </span>
+                          }
+                          @if (showBots()) {
+                            <app-bot-tags [bots]="allBots()" [botIds]="q.bot_ids" kind="suggested_questions" [itemId]="q.id" (changed)="onBotsChanged('suggested_questions', q.id, $event)" />
                           }
                         </div>
                         <button

@@ -63,3 +63,70 @@ def test_flag_on_user_with_no_bots_is_403(monkeypatch):
 
 def test_in_bot_sql_treats_empty_bot_ids_as_default_bot():
     assert bots.in_bot_sql("bot_ids", 5, 6) == "($5::uuid = ANY(bot_ids) OR (bot_ids = '{}' AND $6::boolean))"
+
+
+# ── PUT /admin/content/bots ──
+
+import re
+
+from routers import bots as bots_router
+
+
+class BulkConn:
+    """Checks every query's $N placeholders match the arguments passed:
+    Postgres rejects a query whose arguments it doesn't use."""
+
+    def __init__(self, result_bot_ids):
+        self.result_bot_ids = result_bot_ids
+
+    def _check(self, sql, args):
+        used = {int(n) for n in re.findall(r"\$(\d+)", sql)}
+        assert used == set(range(1, len(args) + 1)), (sql, len(args))
+
+    async def fetchval(self, sql, *args):
+        self._check(sql, args)
+        if "count(*)" in sql:
+            return len(args[1])
+        return "b-customer"
+
+    async def fetch(self, sql, *args):
+        self._check(sql, args)
+        return [{"id": "item-1", "bot_ids": self.result_bot_ids}]
+
+
+def run_bulk(monkeypatch, mode, result_bot_ids):
+    import contextlib
+    conn = BulkConn(result_bot_ids)
+
+    @contextlib.asynccontextmanager
+    async def fake_tc(_tenant):
+        yield conn
+
+    async def no_log(*_a, **_k):
+        pass
+
+    monkeypatch.setattr(bots_router.db, "tenant_connection", fake_tc)
+    monkeypatch.setattr(bots_router, "log_detached", no_log)
+    body = bots_router.ContentBotsRequest(
+        kind="documents", ids=["11111111-1111-1111-1111-111111111111"],
+        bot_ids=["22222222-2222-2222-2222-222222222222"], mode=mode,
+    )
+    return asyncio.run(bots_router.set_content_bots(body, tenant_id="t", actor_id="a"))
+
+
+@pytest.mark.parametrize("mode", ["set", "add", "remove"])
+def test_bulk_bot_change_passes_exactly_the_used_parameters(monkeypatch, mode):
+    assert run_bulk(monkeypatch, mode, ["22222222-2222-2222-2222-222222222222"])["updated"] == 1
+
+
+def test_bulk_bot_change_refuses_to_leave_an_item_without_bots(monkeypatch):
+    # An empty bot_ids would silently put the item back in the main bot.
+    with pytest.raises(HTTPException) as e:
+        run_bulk(monkeypatch, "remove", [])
+    assert e.value.status_code == 400
+
+
+def test_viewer_bot_is_unfiltered_while_multi_bot_is_off(monkeypatch):
+    monkeypatch.delenv("MULTI_BOT_ENABLED", raising=False)
+    result = asyncio.run(bots.viewer_bot(request=None, bot_id="b-cx", credentials=None, tenant_id="t", role="member"))
+    assert result is None

@@ -15,12 +15,14 @@ export class MediaService {
     description: string,
     categoryId?: string,
     displayName?: string,
+    botIds?: string[],
   ): Observable<MediaUploadResponse> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('description', description);
     if (categoryId) formData.append('category_id', categoryId);
     if (displayName) formData.append('display_name', displayName);
+    if (botIds?.length) formData.append('bot_ids', botIds.join(','));
     return this.http.post<MediaUploadResponse>(
       `${environment.apiBaseUrl}/media/upload`,
       formData
@@ -33,6 +35,7 @@ export class MediaService {
     categoryId: string,
     linkType: LinkType = 'other',
     displayName?: string,
+    botIds?: string[],
   ): Observable<MediaLinkResponse> {
     return this.http.post<MediaLinkResponse>(`${environment.apiBaseUrl}/media/link`, {
       url,
@@ -40,6 +43,7 @@ export class MediaService {
       category_id: categoryId,
       link_type: linkType,
       display_name: displayName || undefined,
+      bot_ids: botIds?.length ? botIds : undefined,
     });
   }
 

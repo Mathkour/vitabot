@@ -13,6 +13,8 @@ export interface AskRequest {
   question: string;
   conversation_id: string | null;
   category_id?: string | null;
+  /** New chats only; a continued conversation stays in its own bot. */
+  bot_id?: string | null;
 }
 
 export interface SlideSource {

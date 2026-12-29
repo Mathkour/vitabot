@@ -80,6 +80,9 @@
               @if (companies().length > 0) {
                 <th>{{ lang.translate('users.colCompany') }}</th>
               }
+              @if (showBots()) {
+                <th>{{ lang.translate('bots.access') }}</th>
+              }
               <th></th>
             </tr>
           </thead>
@@ -142,6 +145,35 @@
                       </button>
                     } @else {
                       {{ user.company_name || '—' }}
+                    }
+                  </td>
+                }
+                @if (showBots()) {
+                  <td>
+                    @if (editingBotsUserId() === user.id) {
+                      <div class="users__bots-edit">
+                        <app-bot-picker
+                          [bots]="allBots()"
+                          [value]="editingBotIds()"
+                          [disabled]="isSavingBots()"
+                          [label]="lang.translate('bots.accessHint')"
+                          (valueChange)="editingBotIds.set($event)"
+                        />
+                        <button type="button" class="users__action-btn" [title]="lang.translate('common.save')" (click)="saveEditBots(user)" [disabled]="isSavingBots()">
+                          <span class="material-symbols-outlined">check</span>
+                        </button>
+                        <button type="button" class="users__action-btn" [title]="lang.translate('common.cancel')" (click)="cancelEditBots()" [disabled]="isSavingBots()">
+                          <span class="material-symbols-outlined">close</span>
+                        </button>
+                      </div>
+                      @if (botsError()) {
+                        <p class="error-text users__role-error">{{ botsError() }}</p>
+                      }
+                    } @else {
+                      <button type="button" class="users__company-cell-btn" [title]="lang.translate('bots.accessHint')" (click)="startEditBots(user)">
+                        {{ userBotNames(user).join(', ') }}
+                        <span class="material-symbols-outlined">edit</span>
+                      </button>
                     }
                   </td>
                 }

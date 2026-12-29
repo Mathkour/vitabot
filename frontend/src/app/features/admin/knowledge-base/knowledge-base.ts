@@ -12,6 +12,8 @@ import {
   SuggestedQuestion,
 } from '../../../core/models/category.models';
 import { ExcelRow, ExcelTable } from '../../../core/models/excel.models';
+import { Bot, BotContentKind } from '../../../core/models/bot.models';
+import { BotsService, effectiveBotIds } from '../../../core/services/bots.service';
 import { CategoriesService } from '../../../core/services/categories.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { DocumentsService } from '../../../core/services/documents.service';
@@ -19,6 +21,8 @@ import { ExcelService } from '../../../core/services/excel.service';
 import { LanguageService } from '../../../core/services/language.service';
 import { MediaService } from '../../../core/services/media.service';
 import { SuggestedQuestionsService } from '../../../core/services/suggested-questions.service';
+import { BotPicker } from '../../../shared/bot-picker/bot-picker';
+import { BotTags } from '../../../shared/bot-tags/bot-tags';
 import { DropdownOption, DropdownSelect } from '../../../shared/dropdown-select/dropdown-select';
 import { Pagination } from '../../../shared/pagination/pagination';
 import { DisplayNamePipe, resolveDisplayName } from '../../../shared/pipes/display-name.pipe';
@@ -101,7 +105,7 @@ const LINK_TYPE_OPTIONS: DropdownOption[] = [
 
 @Component({
   selector: 'app-knowledge-base',
-  imports: [FormsModule, Pagination, DropdownSelect, DisplayNamePipe],
+  imports: [FormsModule, Pagination, DropdownSelect, DisplayNamePipe, BotPicker, BotTags],
   templateUrl: './knowledge-base.html',
   styleUrl: './knowledge-base.scss',
 })
@@ -113,6 +117,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
   private readonly mediaService = inject(MediaService);
   private readonly suggestedQuestionsService = inject(SuggestedQuestionsService);
   private readonly excelService = inject(ExcelService);
+  private readonly botsService = inject(BotsService);
   private readonly sanitizer = inject(DomSanitizer);
   readonly lang = inject(LanguageService);
 
@@ -230,29 +235,80 @@ export class KnowledgeBase implements OnInit, OnDestroy {
   readonly editQuestionError = signal<string | null>(null);
 
   readonly sqPage = signal(1);
+  private readonly filteredSuggestedQuestions = computed(() =>
+    this.suggestedQuestions().filter((q) => this.inBotFilter(q.bot_ids)),
+  );
   readonly sqTotalPages = computed(() =>
-    Math.max(1, Math.ceil(this.suggestedQuestions().length / LIST_PAGE_SIZE)),
+    Math.max(1, Math.ceil(this.filteredSuggestedQuestions().length / LIST_PAGE_SIZE)),
   );
   readonly pagedSuggestedQuestions = computed(() => {
     const start = (this.sqPage() - 1) * LIST_PAGE_SIZE;
-    return this.suggestedQuestions().slice(start, start + LIST_PAGE_SIZE);
+    return this.filteredSuggestedQuestions().slice(start, start + LIST_PAGE_SIZE);
   });
+
+  // ──────────── Bots (only shown once there is more than one bot) ────────────
+
+  readonly allBots = signal<Bot[]>([]);
+  readonly showBots = computed(() => this.allBots().length > 1);
+  /** "Available in" for everything added from the Manage tab. */
+  readonly newBotIds = signal<string[]>([]);
+  /** Library filter: '' = all bots. */
+  readonly libraryBotFilter = signal('');
+  readonly botFilterOptions = computed<DropdownOption[]>(() => [
+    { value: '', label: this.lang.translate('bots.filterAll') },
+    ...this.allBots().map((b) => ({ value: b.id, label: b.name })),
+  ]);
+
+  private inBotFilter(botIds: string[] | undefined): boolean {
+    const filter = this.libraryBotFilter();
+    return !filter || effectiveBotIds(botIds, this.allBots()).includes(filter);
+  }
+
+  /** bot_ids for new content, or undefined while there is only the main bot. */
+  private botIdsForNewContent(): string[] | undefined {
+    return this.showBots() && this.newBotIds().length ? this.newBotIds() : undefined;
+  }
+
+  /** New content always goes to at least one bot: the last one can't be unticked. */
+  setNewBotIds(ids: string[]): void {
+    if (ids.length) this.newBotIds.set(ids);
+  }
+
+  setLibraryBotFilter(value: string): void {
+    this.libraryBotFilter.set(value);
+    this.filesPage.set(1);
+    this.sqPage.set(1);
+  }
+
+  /** A BotTags save: keep the shown lists in step without reloading. */
+  onBotsChanged(kind: BotContentKind, id: string, botIds: string[]): void {
+    if (kind === 'suggested_questions') {
+      this.suggestedQuestions.update((qs) => qs.map((q) => (q.id === id ? { ...q, bot_ids: botIds } : q)));
+      return;
+    }
+    this.content.update((c) =>
+      c && {
+        documents: kind === 'documents' ? c.documents.map((d) => (d.id === id ? { ...d, bot_ids: botIds } : d)) : c.documents,
+        media: kind === 'media' ? c.media.map((m) => (m.id === id ? { ...m, bot_ids: botIds } : m)) : c.media,
+      },
+    );
+  }
+
 
   // ──────────── Manage / Library tabs ────────────
 
   readonly activeTab = signal<'manage' | 'library'>('manage');
   readonly librarySubTab = signal<LibrarySubTab>('files');
 
-  readonly libraryDocuments = computed(() => this.content()?.documents ?? []);
-  readonly libraryImages = computed(() =>
-    (this.content()?.media ?? []).filter((m) => m.media_type === 'image'),
+  readonly libraryDocuments = computed(() =>
+    (this.content()?.documents ?? []).filter((d) => this.inBotFilter(d.bot_ids)),
   );
-  readonly libraryVideos = computed(() =>
-    (this.content()?.media ?? []).filter((m) => m.media_type.startsWith('video')),
+  private readonly filteredMedia = computed(() =>
+    (this.content()?.media ?? []).filter((m) => this.inBotFilter(m.bot_ids)),
   );
-  readonly libraryLinks = computed(() =>
-    (this.content()?.media ?? []).filter((m) => m.media_type === 'link'),
-  );
+  readonly libraryImages = computed(() => this.filteredMedia().filter((m) => m.media_type === 'image'));
+  readonly libraryVideos = computed(() => this.filteredMedia().filter((m) => m.media_type.startsWith('video')));
+  readonly libraryLinks = computed(() => this.filteredMedia().filter((m) => m.media_type === 'link'));
 
   readonly filesPage = signal(1);
   readonly filesTotalPages = computed(() =>
@@ -330,6 +386,14 @@ export class KnowledgeBase implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.loadCategories();
+    this.botsService.list().subscribe({
+      next: (res) => {
+        this.allBots.set(res.bots);
+        const main = res.bots.find((b) => b.is_default);
+        if (main) this.newBotIds.set([main.id]);
+      },
+      error: () => this.allBots.set([]),
+    });
   }
 
   ngOnDestroy(): void {
@@ -861,7 +925,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
 
     const displayName = this.mediaDisplayName().trim() || undefined;
 
-    this.mediaService.upload(file, desc, cat.id, displayName).subscribe({
+    this.mediaService.upload(file, desc, cat.id, displayName, this.botIdsForNewContent()).subscribe({
       next: () => {
         this.isUploadingMedia.set(false);
         this.mediaFile.set(null);
@@ -894,7 +958,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
 
     const displayName = this.linkDisplayName().trim() || undefined;
 
-    this.mediaService.addLink(url, desc, cat.id, this.linkType(), displayName).subscribe({
+    this.mediaService.addLink(url, desc, cat.id, this.linkType(), displayName, this.botIdsForNewContent()).subscribe({
       next: () => {
         this.isAddingLink.set(false);
         this.linkUrl.set('');
@@ -997,7 +1061,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
     this.isAddingQuestion.set(true);
     this.addQuestionError.set(null);
 
-    this.suggestedQuestionsService.create(cat.id, question, answer).subscribe({
+    this.suggestedQuestionsService.create(cat.id, question, answer, this.botIdsForNewContent()).subscribe({
       next: () => {
         this.isAddingQuestion.set(false);
         this.newQuestionText.set('');
@@ -1304,7 +1368,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
     const linkedMediaId = this.docLinkedMediaId() || undefined;
     const displayName = this.docDisplayName().trim() || undefined;
 
-    this.documentsService.upload(file, cat.id, linkedMediaId, displayName).subscribe({
+    this.documentsService.upload(file, cat.id, linkedMediaId, displayName, this.botIdsForNewContent()).subscribe({
       next: () => {
         this.docUploads.update((list) => list.filter((i) => i.localId !== localId));
         this.isDocUploading.set(false);

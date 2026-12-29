@@ -9,7 +9,9 @@ export class VideosService {
   constructor(private readonly http: HttpClient) {}
 
   /** Admin-uploaded YouTube videos — Vita Care only (backend-enforced). */
-  list(): Observable<VideoItem[]> {
-    return this.http.get<VideoItem[]>(`${environment.apiBaseUrl}/videos`);
+  list(botId?: string | null): Observable<VideoItem[]> {
+    return this.http.get<VideoItem[]>(`${environment.apiBaseUrl}/videos`, {
+      params: botId ? { bot_id: botId } : {},
+    });
   }
 }

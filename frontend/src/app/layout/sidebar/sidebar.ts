@@ -73,6 +73,7 @@ export class Sidebar implements OnInit, OnDestroy {
       items: [
         { labelKey: 'nav.knowledgeBase', route: '/knowledge-base', icon: 'auto_stories' },
         { labelKey: 'nav.faq', route: '/faq-management', icon: 'help_center' },
+        { labelKey: 'nav.bots', route: '/bots', icon: 'smart_toy' },
         { labelKey: 'nav.unansweredQuestions', route: '/unanswered-questions', icon: 'contact_support', badge: 'unanswered' },
         { labelKey: 'nav.answerFeedback', route: '/answer-feedback', icon: 'thumb_down' },
       ],

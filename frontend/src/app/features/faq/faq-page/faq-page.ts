@@ -5,6 +5,7 @@ import Fuse from 'fuse.js';
 import { FaqCategorySummary, FaqItem } from '../../../core/models/faq.models';
 import { FaqService } from '../../../core/services/faq.service';
 import { LanguageService } from '../../../core/services/language.service';
+import { BotsService } from '../../../core/services/bots.service';
 import { Pagination } from '../../../shared/pagination/pagination';
 
 const LIST_PAGE_SIZE = 10;
@@ -35,6 +36,7 @@ interface CategoryPageState {
 })
 export class FaqPage implements OnInit {
   private readonly faqService = inject(FaqService);
+  private readonly bots = inject(BotsService);
   readonly lang = inject(LanguageService);
 
   /** Accordion headers — name + total count per category, no FAQ text. */
@@ -77,7 +79,15 @@ export class FaqPage implements OnInit {
   });
 
   ngOnInit(): void {
-    this.faqService.listGroupedSummary().subscribe({
+    // Shows the FAQ of the bot picked in chat, once the user's bots are known.
+    this.bots.loadMine().subscribe({
+      next: () => this.loadSummaries(),
+      error: () => this.loadSummaries(),
+    });
+  }
+
+  private loadSummaries(): void {
+    this.faqService.listGroupedSummary(this.bots.selectedBotId()).subscribe({
       next: (summaries) => {
         this.categorySummaries.set(summaries);
         this.isLoading.set(false);
@@ -165,7 +175,7 @@ export class FaqPage implements OnInit {
       return n;
     });
 
-    this.faqService.listCategoryPage(categoryId, page, LIST_PAGE_SIZE).subscribe({
+    this.faqService.listCategoryPage(categoryId, page, LIST_PAGE_SIZE, this.bots.selectedBotId()).subscribe({
       next: (result) => {
         this.categoryPages.update((m) => {
           const n = new Map(m);
@@ -203,7 +213,7 @@ export class FaqPage implements OnInit {
     this.searchCorpusLoading.set(true);
     this.searchCorpusError.set(null);
 
-    this.faqService.searchCorpus().subscribe({
+    this.faqService.searchCorpus(this.bots.selectedBotId()).subscribe({
       next: (items) => {
         this.searchCorpusItems.set(items);
         this.searchCorpusLoading.set(false);

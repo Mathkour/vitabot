@@ -5,6 +5,8 @@ export interface CompanyUser {
   username?: string;
   company_id?: string | null;
   company_name?: string | null;
+  /** Bots the user may chat with; empty = the main bot only. */
+  bot_ids?: string[];
 }
 
 export interface UsersListParams {

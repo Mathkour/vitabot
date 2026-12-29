@@ -36,6 +36,31 @@
     }
   </div>
 
+  @if (showBots() && (activeTab() === 'faq' || activeTab() === 'errorSolutions')) {
+    <div class="faq-admin__bots-bar">
+      <span class="faq-admin__bots-label">
+        <span class="material-symbols-outlined">smart_toy</span>
+        {{ lang.translate('bots.availableIn') }}
+      </span>
+      <app-bot-picker
+        [bots]="allBots()"
+        [value]="newBotIds()"
+        [label]="lang.translate('bots.availableIn')"
+        (valueChange)="setNewBotIds($event)"
+      />
+      <span class="faq-admin__bots-label faq-admin__bots-label--filter">
+        <span class="material-symbols-outlined">filter_list</span>
+        {{ lang.translate('bots.filter') }}
+      </span>
+      <app-dropdown-select
+        class="faq-admin__bots-filter"
+        [options]="botFilterOptions()"
+        [value]="botFilter()"
+        (valueChange)="setBotFilter($event)"
+      />
+    </div>
+  }
+
   @if (activeTab() === 'faq') {
     <div class="card faq-admin__card">
       @if (addError()) {
@@ -204,6 +229,9 @@
                     <span class="faq-admin__badge faq-admin__badge--category">{{ categoryName(item.category_id) }}</span>
                   } @else {
                     <span class="faq-admin__badge faq-admin__badge--uncategorized">{{ lang.translate('faqAdmin.uncategorizedOption') }}</span>
+                  }
+                  @if (showBots()) {
+                    <app-bot-tags [bots]="allBots()" [botIds]="item.bot_ids" kind="faq_items" [itemId]="item.id" (changed)="onBotsChanged('faq_items', item.id, $event)" />
                   }
                 </div>
                 <button
@@ -556,6 +584,9 @@
                     <span class="faq-admin__badge faq-admin__badge--category">{{ categoryName(item.category_id) }}</span>
                   } @else {
                     <span class="faq-admin__badge faq-admin__badge--uncategorized">{{ lang.translate('faqAdmin.uncategorizedOption') }}</span>
+                  }
+                  @if (showBots()) {
+                    <app-bot-tags [bots]="allBots()" [botIds]="item.bot_ids" kind="error_solutions" [itemId]="item.id" (changed)="onBotsChanged('error_solutions', item.id, $event)" />
                   }
                 </div>
                 <button

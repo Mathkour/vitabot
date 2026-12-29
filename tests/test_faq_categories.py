@@ -36,14 +36,14 @@ class FakeConn:
             rows = [c for c in self.categories.values() if c["tenant_id"] == tenant_id]
             rows.sort(key=lambda c: (c["display_order"], c["created_at"]))
             return rows
-        if sql.startswith("SELECT id, question, answer, question_ar, answer_ar, category_id FROM faq_items"):
+        if sql.startswith("SELECT id, question, answer, question_ar, answer_ar, category_id, bot_ids FROM faq_items"):
             tenant_id = args[0]
             rows = [f for f in self.faqs.values() if f["tenant_id"] == tenant_id]
             if "category_id IS NULL" in sql:
                 rows = [f for f in rows if f["category_id"] is None]
             rows.sort(key=lambda f: f["created_at"])
             return rows
-        if sql.startswith("SELECT id, error_text, solution_text, error_text_ar, solution_text_ar, category_id FROM error_solutions"):
+        if sql.startswith("SELECT id, error_text, solution_text, error_text_ar, solution_text_ar, category_id, bot_ids FROM error_solutions"):
             tenant_id = args[0]
             rows = [e for e in self.error_solutions.values() if e["tenant_id"] == tenant_id]
             if "category_id IS NULL" in sql:
@@ -52,7 +52,7 @@ class FakeConn:
             return rows
         if sql.startswith("SELECT id, question, answer, question_ar, answer_ar, created_at, 'faq' AS source FROM faq_items"):
             if "category_id = $1 AND tenant_id = $2" in sql:
-                category_id, tenant_id = args
+                category_id, tenant_id = args[:2]
                 out = [
                     dict(f, source="faq") for f in self.faqs.values()
                     if f["category_id"] == category_id and f["tenant_id"] == tenant_id
@@ -66,7 +66,7 @@ class FakeConn:
             return sorted(out, key=lambda f: f["created_at"])
         if sql.startswith("SELECT id, error_text AS question, solution_text AS answer"):
             if "category_id = $1 AND tenant_id = $2" in sql:
-                category_id, tenant_id = args
+                category_id, tenant_id = args[:2]
                 matches = [
                     e for e in self.error_solutions.values()
                     if e["category_id"] == category_id and e["tenant_id"] == tenant_id
@@ -123,10 +123,10 @@ class FakeConn:
             row = self.categories.get(category_id)
             return 1 if row and row["tenant_id"] == tenant_id else None
         if sql.startswith("SELECT count(*) FROM faq_items WHERE category_id ="):
-            category_id, tenant_id = args
+            category_id, tenant_id = args[:2]
             return sum(1 for f in self.faqs.values() if f["category_id"] == category_id and f["tenant_id"] == tenant_id)
         if sql.startswith("SELECT count(*) FROM error_solutions WHERE category_id ="):
-            category_id, tenant_id = args
+            category_id, tenant_id = args[:2]
             return sum(
                 1 for e in self.error_solutions.values()
                 if e["category_id"] == category_id and e["tenant_id"] == tenant_id

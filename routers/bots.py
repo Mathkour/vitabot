@@ -204,10 +204,12 @@ async def set_content_bots(
             "add": f"(SELECT array_agg(DISTINCT b) FROM unnest({current} || $3::uuid[]) b)",
             "remove": f"(SELECT coalesce(array_agg(b), '{{}}') FROM unnest({current}) b WHERE b <> ALL($3::uuid[]))",
         }[body.mode]
+        # Postgres rejects unused parameters: only add/remove use $4.
+        args = [tenant_id, body.ids, bot_ids] + ([default_id] if body.mode != "set" else [])
         rows = await conn.fetch(
             f"UPDATE {table} SET bot_ids = {new_value} "
             "WHERE tenant_id = $1 AND id = ANY($2::uuid[]) RETURNING id, bot_ids",
-            tenant_id, body.ids, bot_ids, default_id,
+            *args,
         )
         if any(not r["bot_ids"] for r in rows):
             # Removing an item's last bot would silently put it back in the

@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { VideoItem } from '../../../core/models/video.models';
 import { LanguageService } from '../../../core/services/language.service';
+import { BotsService } from '../../../core/services/bots.service';
 import { VideosService } from '../../../core/services/videos.service';
 import { extractYoutubeId } from '../../../shared/utils/youtube';
 
@@ -21,6 +22,7 @@ interface VideoCategoryGroup {
 })
 export class VideosPage implements OnInit {
   private readonly videosService = inject(VideosService);
+  private readonly bots = inject(BotsService);
   private readonly sanitizer = inject(DomSanitizer);
   readonly lang = inject(LanguageService);
 
@@ -55,7 +57,15 @@ export class VideosPage implements OnInit {
   });
 
   ngOnInit(): void {
-    this.videosService.list().subscribe({
+    // Shows the videos of the bot picked in chat, once the user's bots are known.
+    this.bots.loadMine().subscribe({
+      next: () => this.loadVideos(),
+      error: () => this.loadVideos(),
+    });
+  }
+
+  private loadVideos(): void {
+    this.videosService.list(this.bots.selectedBotId()).subscribe({
       next: (videos) => {
         this.videos.set(videos);
         this.isLoading.set(false);

@@ -5,6 +5,8 @@ export interface ErrorSolutionItem {
   error_text_ar?: string | null;
   solution_text_ar?: string | null;
   category_id?: string | null;
+  /** Bots that use this entry; empty = the main bot. */
+  bot_ids?: string[];
 }
 
 export interface ErrorSolutionImportResponse {

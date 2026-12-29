@@ -23,23 +23,27 @@ export class FaqService {
   /** Member-facing accordion headers: one lightweight summary (name + total
    * count) per non-empty category — no FAQ text, so this is cheap even with
    * many categories. */
-  listGroupedSummary(): Observable<FaqCategorySummary[]> {
-    return this.http.get<FaqCategorySummary[]>(`${environment.apiBaseUrl}/faq/grouped`);
+  listGroupedSummary(botId?: string | null): Observable<FaqCategorySummary[]> {
+    return this.http.get<FaqCategorySummary[]>(`${environment.apiBaseUrl}/faq/grouped`, {
+      params: botId ? { bot_id: botId } : {},
+    });
   }
 
   /** One category's FAQs, paginated — fetched lazily when that category's
    * accordion section is opened (and again when the member pages within it). */
-  listCategoryPage(categoryId: string, page: number, pageSize = 10): Observable<FaqGroupPage> {
+  listCategoryPage(categoryId: string, page: number, pageSize = 10, botId?: string | null): Observable<FaqGroupPage> {
     return this.http.get<FaqGroupPage>(`${environment.apiBaseUrl}/faq/grouped`, {
-      params: { category_id: categoryId, page, page_size: pageSize },
+      params: { category_id: categoryId, page, page_size: pageSize, ...(botId ? { bot_id: botId } : {}) },
     });
   }
 
   /** Every categorized FAQ, flat and unpaginated — fetched lazily only once
    * the member starts typing into search, to power client-side fuzzy search
    * without GET /faq/grouped having to bulk-load everything up front. */
-  searchCorpus(): Observable<FaqItem[]> {
-    return this.http.get<FaqItem[]>(`${environment.apiBaseUrl}/faq/search-corpus`);
+  searchCorpus(botId?: string | null): Observable<FaqItem[]> {
+    return this.http.get<FaqItem[]>(`${environment.apiBaseUrl}/faq/search-corpus`, {
+      params: botId ? { bot_id: botId } : {},
+    });
   }
 
   /** FAQ items merged with Error Solutions — Vita Care tenant only (backend-enforced). */
@@ -53,6 +57,7 @@ export class FaqService {
     categoryId: string | null,
     questionAr?: string,
     answerAr?: string,
+    botIds?: string[],
   ): Observable<FaqItem> {
     return this.http.post<FaqItem>(`${environment.apiBaseUrl}/faq`, {
       question,
@@ -60,6 +65,7 @@ export class FaqService {
       question_ar: questionAr || null,
       answer_ar: answerAr || null,
       category_id: categoryId,
+      bot_ids: botIds?.length ? botIds : undefined,
     });
   }
 

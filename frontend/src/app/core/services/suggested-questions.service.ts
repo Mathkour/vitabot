@@ -10,17 +10,21 @@ export class SuggestedQuestionsService {
   constructor(private readonly http: HttpClient) {}
 
   /** `silent` keeps the request out of the page-wide loading overlay (the caller shows its own skeleton). */
-  list(categoryId: string, silent = false): Observable<SuggestedQuestion[]> {
+  list(categoryId: string, silent = false, botId?: string | null): Observable<SuggestedQuestion[]> {
     return this.http.get<SuggestedQuestion[]>(
       `${environment.apiBaseUrl}/categories/${categoryId}/suggested-questions`,
-      silent ? { context: skipLoadingIndicator() } : {},
+      {
+        ...(silent ? { context: skipLoadingIndicator() } : {}),
+        params: botId ? { bot_id: botId } : {},
+      },
     );
   }
 
   /** Chat welcome-screen cards: admin-starred first, then most clicked, from Knowledge Base and the FAQ. */
-  listFeatured(): Observable<SuggestedQuestion[]> {
+  listFeatured(botId?: string | null): Observable<SuggestedQuestion[]> {
     return this.http.get<SuggestedQuestion[]>(`${environment.apiBaseUrl}/suggested-questions/featured`, {
       context: skipLoadingIndicator(),
+      params: botId ? { bot_id: botId } : {},
     });
   }
 
@@ -39,11 +43,12 @@ export class SuggestedQuestionsService {
     );
   }
 
-  create(categoryId: string, question: string, answer: string): Observable<SuggestedQuestion> {
+  create(categoryId: string, question: string, answer: string, botIds?: string[]): Observable<SuggestedQuestion> {
     return this.http.post<SuggestedQuestion>(`${environment.apiBaseUrl}/suggested-questions`, {
       category_id: categoryId,
       question,
       answer,
+      bot_ids: botIds?.length ? botIds : undefined,
     });
   }
 

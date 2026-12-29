@@ -1,0 +1,133 @@
+<div class="bots">
+  <div class="bots__head">
+    <div>
+      <h2>{{ lang.translate('bots.title') }}</h2>
+      <p class="bots__subtext">{{ lang.translate('bots.subtitle') }}</p>
+    </div>
+    @if (editingId() !== 'new') {
+      <button type="button" class="btn btn-primary" (click)="startNew()">
+        <span class="material-symbols-outlined">add</span>
+        {{ lang.translate('bots.add') }}
+      </button>
+    }
+  </div>
+
+  @if (!isLoading() && !enabled()) {
+    <div class="bots__notice">
+      <span class="material-symbols-outlined">info</span>
+      <span>{{ lang.translate('bots.disabledNotice') }}</span>
+    </div>
+  }
+
+  @if (editingId() === 'new') {
+    <div class="card bots__card">
+      <ng-container *ngTemplateOutlet="formTpl" />
+    </div>
+  }
+
+  @if (isLoading()) {
+    <div class="card bots__status">{{ lang.translate('common.loading') }}</div>
+  } @else if (loadError()) {
+    <p class="error-text">{{ loadError() }}</p>
+  } @else {
+    <div class="bots__list">
+      @for (bot of bots(); track bot.id) {
+        <div class="card bots__card" [class.bots__card--inactive]="!bot.is_active">
+          @if (editingId() === bot.id) {
+            <ng-container *ngTemplateOutlet="formTpl" />
+          } @else {
+            <div class="bots__row">
+              <div class="bots__info">
+                <div class="bots__name">
+                  <strong dir="auto">{{ bot.name }}</strong>
+                  @if (bot.is_default) {
+                    <span class="pill pill-info">{{ lang.translate('bots.main') }}</span>
+                  }
+                  @if (!bot.is_active) {
+                    <span class="pill pill-warning">{{ lang.translate('bots.inactive') }}</span>
+                  }
+                </div>
+                <p class="bots__persona" dir="auto">
+                  {{ bot.persona_prompt || lang.translate('bots.noPersona') }}
+                </p>
+              </div>
+              <div class="bots__actions">
+                <button type="button" class="btn btn-secondary" (click)="startEdit(bot)">
+                  <span class="material-symbols-outlined">edit</span>
+                  {{ lang.translate('bots.edit') }}
+                </button>
+                @if (!bot.is_default) {
+                  <button type="button" class="btn btn-secondary" (click)="toggleActive(bot)">
+                    {{ lang.translate(bot.is_active ? 'bots.deactivate' : 'bots.activate') }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+    <p class="bots__help">{{ lang.translate('bots.howItWorks') }}</p>
+  }
+</div>
+
+<ng-template #formTpl>
+  <form class="bots__form" (ngSubmit)="save()">
+    <div class="form-field">
+      <label for="bot-name">{{ lang.translate('bots.name') }}</label>
+      <input
+        id="bot-name"
+        name="name"
+        dir="auto"
+        [placeholder]="lang.translate('bots.namePlaceholder')"
+        [ngModel]="form().name"
+        (ngModelChange)="patchForm('name', $event)"
+      />
+    </div>
+    <div class="form-field">
+      <label for="bot-persona">{{ lang.translate('bots.persona') }}</label>
+      <textarea
+        id="bot-persona"
+        name="persona"
+        rows="4"
+        dir="auto"
+        [placeholder]="lang.translate('bots.personaPlaceholder')"
+        [ngModel]="form().persona_prompt"
+        (ngModelChange)="patchForm('persona_prompt', $event)"
+      ></textarea>
+      <small class="bots__hint">{{ lang.translate('bots.personaHint') }}</small>
+    </div>
+    <div class="bots__welcome">
+      <div class="form-field">
+        <label for="bot-welcome">{{ lang.translate('bots.welcomeEn') }}</label>
+        <textarea
+          id="bot-welcome"
+          name="welcome"
+          rows="2"
+          [ngModel]="form().welcome_message"
+          (ngModelChange)="patchForm('welcome_message', $event)"
+        ></textarea>
+      </div>
+      <div class="form-field">
+        <label for="bot-welcome-ar">{{ lang.translate('bots.welcomeAr') }}</label>
+        <textarea
+          id="bot-welcome-ar"
+          name="welcome_ar"
+          rows="2"
+          dir="rtl"
+          [ngModel]="form().welcome_message_ar"
+          (ngModelChange)="patchForm('welcome_message_ar', $event)"
+        ></textarea>
+      </div>
+    </div>
+    @if (saveError()) {
+      <p class="error-text">{{ saveError() }}</p>
+    }
+    <div class="bots__form-actions">
+      <button type="submit" class="btn btn-primary" [disabled]="saving()">{{ lang.translate('common.save') }}</button>
+      <button type="button" class="btn btn-secondary" [disabled]="saving()" (click)="cancel()">
+        {{ lang.translate('common.cancel') }}
+      </button>
+    </div>
+  </form>
+</ng-template>

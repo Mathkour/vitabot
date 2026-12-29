@@ -19,6 +19,7 @@ import { Category, SuggestedQuestion } from '../../../core/models/category.model
 import { AskMediaItem, AskResponse, ChatMessage, RatingScore } from '../../../core/models/chat.models';
 import { ConversationSummary } from '../../../core/models/conversation.models';
 import { AuthService } from '../../../core/services/auth.service';
+import { BotsService } from '../../../core/services/bots.service';
 import { CategoriesService } from '../../../core/services/categories.service';
 import { ChatService } from '../../../core/services/chat.service';
 import { ConversationsService } from '../../../core/services/conversations.service';
@@ -50,6 +51,7 @@ export class ChatPage implements OnInit, OnDestroy {
   private readonly router = inject(Router);
   readonly lang = inject(LanguageService);
   private readonly auth = inject(AuthService);
+  readonly bots = inject(BotsService);
   private conversationId: string | null = null;
   private readonly rawObjectUrls: string[] = [];
   private mediaRecorder: MediaRecorder | null = null;
@@ -126,10 +128,12 @@ export class ChatPage implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
-    this.categoriesService.listPublished().subscribe({
-      next: (cats) => this.categories.set(cats),
+    // Topics and starter questions depend on the chat's bot, so they load
+    // once the user's bots are known (or straight away if that fails).
+    this.bots.loadMine().subscribe({
+      next: () => this.loadBotContent(),
+      error: () => this.loadBotContent(),
     });
-    this.loadFeatured();
     // ?history=<conversationId>: from the "your question was answered"
     // notification. Opens History with that conversation expanded, where
     // the admin's answer was added as a reply. Subscribed (not a snapshot):
@@ -177,6 +181,7 @@ export class ChatPage implements OnInit, OnDestroy {
         question,
         conversation_id: this.conversationId,
         category_id: this.selectedCategoryId() || null,
+        bot_id: this.bots.selectedBotId(),
       })
       .pipe(finalize(() => this.isLoading.set(false)))
       .subscribe({
@@ -198,6 +203,32 @@ export class ChatPage implements OnInit, OnDestroy {
       });
   }
 
+  // ──────────── Bot switcher ────────────
+
+  /** A new chat in another bot: its own topics, starter questions and answers. */
+  switchBot(botId: string): void {
+    if (this.isLoading() || botId === this.bots.selectedBot()?.id) return;
+    this.bots.select(botId);
+    this.startNewChat();
+    this.loadBotContent();
+  }
+
+  private loadBotContent(): void {
+    this.categoriesService.listPublished(this.bots.selectedBotId()).subscribe({
+      next: (cats) => this.categories.set(cats),
+    });
+    this.loadFeatured();
+  }
+
+  /** Welcome text: the bot's own if its admin wrote one. */
+  readonly welcomeLead = computed(
+    () => this.bots.welcomeText(this.bots.selectedBot()) ?? this.lang.translate('chat.welcomeText'),
+  );
+
+  botName(botId: string | undefined): string {
+    return this.bots.myBots().find((b) => b.id === botId)?.name ?? '';
+  }
+
   // ──────────── Category scope + suggested questions ────────────
 
   selectCategory(cat: Category | null): void {
@@ -213,7 +244,7 @@ export class ChatPage implements OnInit, OnDestroy {
     }
 
     this.suggestedQuestionsLoading.set(true);
-    this.suggestedQuestionsService.list(cat.id, true).subscribe({
+    this.suggestedQuestionsService.list(cat.id, true, this.bots.selectedBotId()).subscribe({
       next: (qs) => {
         this.suggestedQuestions.set(qs);
         this.suggestedQuestionsLoading.set(false);
@@ -242,7 +273,7 @@ export class ChatPage implements OnInit, OnDestroy {
 
   private loadFeatured(): void {
     this.featuredLoading.set(true);
-    this.suggestedQuestionsService.listFeatured().subscribe({
+    this.suggestedQuestionsService.listFeatured(this.bots.selectedBotId()).subscribe({
       next: (qs) => {
         this.featuredQuestions.set(qs);
         this.featuredLoading.set(false);
@@ -499,6 +530,7 @@ export class ChatPage implements OnInit, OnDestroy {
       question,
       conversation_id: this.conversationId,
       category_id: this.selectedCategoryId() || null,
+      bot_id: this.bots.selectedBotId(),
     }).subscribe({
       next: (res) => {
         if (!res) {

@@ -13,12 +13,14 @@ export class DocumentsService {
     categoryId: string,
     linkedMediaId?: string,
     displayName?: string,
+    botIds?: string[],
   ): Observable<DocumentUploadResponse> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('category_id', categoryId);
     if (linkedMediaId) formData.append('linked_media_id', linkedMediaId);
     if (displayName) formData.append('display_name', displayName);
+    if (botIds?.length) formData.append('bot_ids', botIds.join(','));
     return this.http.post<DocumentUploadResponse>(
       `${environment.apiBaseUrl}/documents/upload`,
       formData

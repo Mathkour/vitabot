@@ -19,11 +19,12 @@ export class ErrorSolutionsService {
     });
   }
 
-  create(errorText: string, solutionText: string, categoryId: string | null): Observable<ErrorSolutionItem> {
+  create(errorText: string, solutionText: string, categoryId: string | null, botIds?: string[]): Observable<ErrorSolutionItem> {
     return this.http.post<ErrorSolutionItem>(`${environment.apiBaseUrl}/error-solutions`, {
       error_text: errorText,
       solution_text: solutionText,
       category_id: categoryId,
+      bot_ids: botIds?.length ? botIds : undefined,
     });
   }
 
@@ -44,9 +45,10 @@ export class ErrorSolutionsService {
     return this.http.delete<void>(`${environment.apiBaseUrl}/error-solutions/${id}`);
   }
 
-  importExcel(file: File): Observable<ErrorSolutionImportResponse> {
+  importExcel(file: File, botIds?: string[]): Observable<ErrorSolutionImportResponse> {
     const formData = new FormData();
     formData.append('file', file);
+    if (botIds?.length) formData.append('bot_ids', botIds.join(','));
     return this.http.post<ErrorSolutionImportResponse>(
       `${environment.apiBaseUrl}/error-solutions/import-excel`,
       formData,
