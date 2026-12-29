@@ -1,5 +1,7 @@
 <div class="chat">
-  <div class="chat__header" [class.chat__header--float]="showEmptyState()">
+  <!-- Floats beside the greeting only when it's just the History button; the
+       bot switcher is too wide for that and gets its own row above it. -->
+  <div class="chat__header" [class.chat__header--float]="showEmptyState() && !bots.showSwitcher()">
     <div class="chat__header-text">
       @if (!showEmptyState()) {
         <h2>{{ lang.translate('chat.title') }}</h2>
