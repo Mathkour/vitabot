@@ -65,3 +65,54 @@ BEGIN
           AND c.id = uq.conversation_id AND c.tenant_id = t.id;
     END LOOP;
 END $$;
+
+-- Chunks follow their source's bots, whichever code path writes them:
+-- a new chunk takes its document's bot_ids (unless set explicitly), and
+-- changing a document's bot_ids updates its chunks. FAQ items and error
+-- solutions share one hidden document, so they push their own bot_ids to
+-- their single chunk instead.
+CREATE OR REPLACE FUNCTION public.chunks_inherit_bot_ids() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.bot_ids = '{}' THEN
+        NEW.bot_ids := COALESCE(
+            (SELECT d.bot_ids FROM public.documents d WHERE d.id = NEW.document_id), '{}'
+        );
+    END IF;
+    RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS chunks_inherit_bot_ids ON public.chunks;
+CREATE TRIGGER chunks_inherit_bot_ids BEFORE INSERT ON public.chunks
+    FOR EACH ROW EXECUTE FUNCTION public.chunks_inherit_bot_ids();
+
+CREATE OR REPLACE FUNCTION public.documents_push_bot_ids() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE public.chunks SET bot_ids = NEW.bot_ids
+    WHERE document_id = NEW.id AND tenant_id = NEW.tenant_id;
+    RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS documents_push_bot_ids ON public.documents;
+CREATE TRIGGER documents_push_bot_ids AFTER UPDATE OF bot_ids ON public.documents
+    FOR EACH ROW WHEN (OLD.bot_ids IS DISTINCT FROM NEW.bot_ids)
+    EXECUTE FUNCTION public.documents_push_bot_ids();
+
+CREATE OR REPLACE FUNCTION public.entry_push_bot_ids() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.chunk_id IS NOT NULL THEN
+        UPDATE public.chunks SET bot_ids = NEW.bot_ids
+        WHERE id = NEW.chunk_id AND tenant_id = NEW.tenant_id;
+    END IF;
+    RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS faq_items_push_bot_ids ON public.faq_items;
+CREATE TRIGGER faq_items_push_bot_ids AFTER INSERT OR UPDATE OF bot_ids, chunk_id ON public.faq_items
+    FOR EACH ROW EXECUTE FUNCTION public.entry_push_bot_ids();
+
+DROP TRIGGER IF EXISTS error_solutions_push_bot_ids ON public.error_solutions;
+CREATE TRIGGER error_solutions_push_bot_ids AFTER INSERT OR UPDATE OF bot_ids, chunk_id ON public.error_solutions
+    FOR EACH ROW EXECUTE FUNCTION public.entry_push_bot_ids();

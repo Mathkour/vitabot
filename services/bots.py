@@ -13,9 +13,13 @@ as before bots existed.
 from __future__ import annotations
 
 import os
+import uuid
 from dataclasses import dataclass
 
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException, Query
+
+import db
+from core.auth import get_current_role, get_current_tenant, get_current_user_id
 
 
 def multi_bot_enabled() -> bool:
@@ -89,3 +93,60 @@ async def resolve_chat_bot(conn, tenant_id: str, user_id: str, requested_bot_id:
     if not bots:
         raise HTTPException(status_code=403, detail="You don't have access to any bot")
     return bots[0]
+
+
+def scope_sql(column: str, bot_param: int, default_param: int) -> str:
+    """Like in_bot_sql, but a NULL $bot_param means "no bot filter" (an admin
+    browsing all content, or multi-bot switched off)."""
+    return (
+        f"(${bot_param}::uuid IS NULL OR ${bot_param}::uuid = ANY({column}) "
+        f"OR ({column} = '{{}}' AND ${default_param}::boolean))"
+    )
+
+
+def scope_args(bot: Bot | None) -> tuple[str | None, bool]:
+    return (bot.id, bot.is_default) if bot else (None, False)
+
+
+async def viewer_bot(
+    bot_id: str | None = Query(default=None),
+    tenant_id: str = Depends(get_current_tenant),
+    user_id: str = Depends(get_current_user_id),
+    role: str = Depends(get_current_role),
+) -> Bot | None:
+    """The bot whose content a member-facing list (categories, FAQ, videos,
+    suggested questions) shows. None means unfiltered: always while
+    multi-bot is off (so nothing changes), and for an admin who didn't pick
+    a bot. Everyone else gets the bot they asked for if they may use it
+    (403 otherwise), or their first bot."""
+    if not multi_bot_enabled():
+        return None
+    if role in ("admin", "superadmin") and not bot_id:
+        return None
+    async with db.tenant_connection(tenant_id) as conn:
+        return await resolve_chat_bot(conn, tenant_id, user_id, bot_id)
+
+
+async def clean_bot_ids(conn, tenant_id: str, bot_ids: list[str] | None) -> list[str]:
+    """Validated, de-duplicated bot ids for a content row or user. Empty
+    means the tenant's default bot."""
+    ids: list[str] = []
+    for raw in bot_ids or []:
+        try:
+            value = str(uuid.UUID(str(raw).strip()))
+        except (ValueError, AttributeError):
+            raise HTTPException(status_code=400, detail="Unknown bot")
+        if value not in ids:
+            ids.append(value)
+    if ids:
+        found = await conn.fetchval(
+            "SELECT count(*) FROM bots WHERE tenant_id = $1 AND id = ANY($2::uuid[])", tenant_id, ids,
+        )
+        if found != len(ids):
+            raise HTTPException(status_code=400, detail="Unknown bot")
+    return ids
+
+
+def parse_form_bot_ids(value: str | None) -> list[str]:
+    """bot_ids sent as a multipart form field: comma-separated ids."""
+    return [v for v in (value or "").split(",") if v.strip()]

@@ -61,10 +61,18 @@ def _log_call(fn, *, endpoint: str, model_used: str, summary: str, tenant_id: st
         raise
 
 
-def generate_answer(question: str, context_chunks: list[str], media_hint: str | None = None, history: list[dict] | None = None, tenant_id: str | None = None) -> str:
+def generate_answer(question: str, context_chunks: list[str], media_hint: str | None = None, history: list[dict] | None = None, tenant_id: str | None = None, persona: str | None = None) -> str:
     context = "\n\n".join(context_chunks)
 
-    system_prompt = (
+    # A bot's persona (who it serves, its tone) goes first; the rules below
+    # still apply to every bot and win over anything the persona says.
+    persona_text = (
+        f"About this assistant and who it serves (set by the admin):\n{persona.strip()}\n\n"
+        "The rules below always apply and take priority over the description above.\n\n"
+        if persona and persona.strip() else ""
+    )
+
+    system_prompt = persona_text + (
         "You are a friendly, professional assistant for a company's support system. "
         "You can respond naturally to greetings, small talk, and general courtesy "
         "(e.g. 'hi', 'how are you', 'thank you') in a warm, brief, human way.\n\n"

@@ -23,7 +23,10 @@ from services.chunking import chunck_text
 from services.embeddings import get_embedding
 from services.llm import generate_answer , translate_text , generate_admin_answer,generate_no_info_response,translate_to_english,select_relevant_slides,translate_verbatim,select_matching_video
 from services.search import search_chunk , search_media
-from services.bots import resolve_chat_bot, default_bot, in_bot_sql
+from services.bots import (
+    Bot, resolve_chat_bot, default_bot, in_bot_sql, scope_sql, scope_args, viewer_bot,
+    clean_bot_ids, parse_form_bot_ids,
+)
 from services.company_slug import normalize_company_slug, slug_to_display_name
 from fastapi.middleware.cors import CORSMiddleware
 import os
@@ -42,6 +45,7 @@ from routers.companies import router as companies_router
 from routers.support_tickets import router as support_tickets_router
 from routers.answer_feedback import router as answer_feedback_router
 from routers.admin_overview import router as admin_overview_router
+from routers.bots import router as bots_router
 from routers.unanswered_questions import (
     router as unanswered_questions_router, record_unanswered_question, ANSWERS_DOC_FILENAME,
 )
@@ -177,6 +181,7 @@ app.include_router(support_tickets_router)
 app.include_router(unanswered_questions_router)
 app.include_router(answer_feedback_router)
 app.include_router(admin_overview_router)
+app.include_router(bots_router)
 
 @app.get("/health")
 
@@ -211,7 +216,7 @@ async def list_users(
         rows = await conn.fetch(
             """
             SELECT u.id, u.username, u.email, u.role, u.phone, u.country_code,
-                   u.company_id, c.name AS company_name
+                   u.company_id, c.name AS company_name, u.bot_ids
             FROM users u
             LEFT JOIN companies c ON c.id = u.company_id
             WHERE u.tenant_id = $1
@@ -1237,6 +1242,7 @@ async def upload_document(
     category_id:str=Form(...),
     linked_media_id: str | None = Form(None),
     display_name: str | None = Form(None),
+    bot_ids: str | None = Form(None),
     tenant_id: str = Depends(require_admin),
     actor_id: str = Depends(get_current_user_id),
 ):
@@ -1252,6 +1258,7 @@ async def upload_document(
             "SELECT 1 FROM documents WHERE tenant_id = $1 AND category_id = $2 AND filename = $3",
             tenant_id, category_id, file.filename,
         )
+        doc_bot_ids = await clean_bot_ids(conn, tenant_id, parse_form_bot_ids(bot_ids))
     if existing:
         raise HTTPException(
             status_code=409,
@@ -1283,9 +1290,9 @@ async def upload_document(
         slides=extract_slides_from_pptx(file_bytes)
         async with db.tenant_connection(tenant_id)as conn:
             doc=await conn.fetchrow(
-                "INSERT INTO documents (tenant_id,filename,status,category_id,file_path,linked_media_id,display_name)"
-                "VALUES ($1,$2,'processing',$3,$4,$5,$6)  RETURNING id",
-                tenant_id,file.filename,category_id,doc_file_path,linked_media_id,display_name,
+                "INSERT INTO documents (tenant_id,filename,status,category_id,file_path,linked_media_id,display_name,bot_ids)"
+                "VALUES ($1,$2,'processing',$3,$4,$5,$6,$7)  RETURNING id",
+                tenant_id,file.filename,category_id,doc_file_path,linked_media_id,display_name,doc_bot_ids,
             )
             document_id=doc["id"]
             for s in slides:
@@ -1342,9 +1349,9 @@ async def upload_document(
 
         async with db.tenant_connection(tenant_id) as conn:
             doc = await conn.fetchrow(
-                "INSERT INTO documents (tenant_id,filename,status,category_id,file_path,linked_media_id,display_name,is_spreadsheet,excel_columns)"
-                "VALUES ($1,$2,'processing',$3,$4,$5,$6,true,$7::jsonb)  RETURNING id",
-                tenant_id,file.filename,category_id,doc_file_path,linked_media_id,display_name,json.dumps(headers),
+                "INSERT INTO documents (tenant_id,filename,status,category_id,file_path,linked_media_id,display_name,is_spreadsheet,excel_columns,bot_ids)"
+                "VALUES ($1,$2,'processing',$3,$4,$5,$6,true,$7::jsonb,$8)  RETURNING id",
+                tenant_id,file.filename,category_id,doc_file_path,linked_media_id,display_name,json.dumps(headers),doc_bot_ids,
             )
             document_id=doc["id"]
             # asyncpg connections can't be shared across concurrent coroutines,
@@ -1393,11 +1400,11 @@ async def upload_document(
     async with db.tenant_connection(tenant_id) as conn:
         doc = await conn.fetchrow(
             """
-            INSERT INTO documents (tenant_id, filename, status,category_id,file_path,linked_media_id,display_name)
-            VALUES ($1, $2, 'processing',$3,$4,$5,$6)
+            INSERT INTO documents (tenant_id, filename, status,category_id,file_path,linked_media_id,display_name,bot_ids)
+            VALUES ($1, $2, 'processing',$3,$4,$5,$6,$7)
             RETURNING id
             """,
-            tenant_id, file.filename,category_id,doc_file_path,linked_media_id,display_name,
+            tenant_id, file.filename,category_id,doc_file_path,linked_media_id,display_name,doc_bot_ids,
         )
         document_id = doc["id"]
 
@@ -1432,7 +1439,7 @@ async def list_documents(tenant_id:str=Depends(get_current_tenant)):
             # The Unanswered Questions answers and FAQ index documents are
             # managed from their own pages; listing them here would let them
             # be deleted (taking every learned answer with them) by accident.
-            "SELECT id, filename, display_name, status, created_at FROM documents "
+            "SELECT id, filename, display_name, status, created_at, bot_ids FROM documents "
             "WHERE tenant_id = $1 AND filename <> ALL($2::text[]) ORDER BY created_at DESC",
             tenant_id, [ANSWERS_DOC_FILENAME, FAQ_INDEX_DOC_FILENAME],
         )
@@ -2073,7 +2080,7 @@ async def ask(
             offer_support = True
         else:
             context_chuncks=[r["content"]for r in relevant_results] if relevant_results else[]
-            answer=generate_answer(body.question,context_chuncks,media_hint,history,tenant_id=tenant_id)
+            answer=generate_answer(body.question,context_chuncks,media_hint,history,tenant_id=tenant_id,persona=bot.persona_prompt)
             # Routed through generate_no_info_response (rather than keeping
             # the model's own wording) so it logs the 'no_info_response' row
             # that Weak Answers analytics reads — see tenant_analytics.py.
@@ -2186,6 +2193,7 @@ async def upload_media(
     description:str = Form(...),
     category_id:str = Form(...),
     display_name: str | None = Form(None),
+    bot_ids: str | None = Form(None),
     tenant_id:str =Depends(require_admin),
     actor_id: str = Depends(get_current_user_id)
 ):
@@ -2202,6 +2210,7 @@ async def upload_media(
             "SELECT 1 FROM media WHERE tenant_id = $1 AND category_id = $2 AND filename = $3",
             tenant_id, category_id, file.filename,
         )
+        media_bot_ids = await clean_bot_ids(conn, tenant_id, parse_form_bot_ids(bot_ids))
     if existing:
         raise HTTPException(
             status_code=409,
@@ -2238,12 +2247,12 @@ async def upload_media(
     async with db.tenant_connection(tenant_id) as conn:
         row = await conn.fetchrow(
             """
-            INSERT INTO media (tenant_id, filename, file_path, media_type, description, embedding,category_id,display_name,description_ar,display_name_ar)
-            VALUES ($1, $2, $3, $4, $5, $6,$7,$8,$9,$10)
-            RETURNING id, filename, media_type, description, display_name, description_ar, display_name_ar
+            INSERT INTO media (tenant_id, filename, file_path, media_type, description, embedding,category_id,display_name,description_ar,display_name_ar,bot_ids)
+            VALUES ($1, $2, $3, $4, $5, $6,$7,$8,$9,$10,$11)
+            RETURNING id, filename, media_type, description, display_name, description_ar, display_name_ar, bot_ids
             """,
 
-            tenant_id,file.filename,file_path,media_type,description,embedding_str,category_id,display_name,description_ar,display_name_ar,
+            tenant_id,file.filename,file_path,media_type,description,embedding_str,category_id,display_name,description_ar,display_name_ar,media_bot_ids,
         )
     await log_detached(tenant_id, actor_id, 'media.upload', file.filename)
     return dict(row)
@@ -2387,6 +2396,7 @@ async def category_content(
     category_id: str,
     tenant_id: str = Depends(get_current_tenant),
     role: str = Depends(get_current_role),
+    bot: Bot | None = Depends(viewer_bot),
 ):
     async with db.tenant_connection(tenant_id) as conn:
         if role not in ("admin", "superadmin"):
@@ -2399,12 +2409,14 @@ async def category_content(
             if not published:
                 raise HTTPException(status_code=404, detail="Category not found")
         documents = await conn.fetch(
-            "SELECT id, filename, display_name, display_name_ar, status, file_path, is_spreadsheet FROM documents WHERE category_id = $1 AND tenant_id = $2 ORDER BY created_at DESC",
-            category_id, tenant_id,
+            "SELECT id, filename, display_name, display_name_ar, status, file_path, is_spreadsheet, bot_ids FROM documents "
+            "WHERE category_id = $1 AND tenant_id = $2 AND " + scope_sql("bot_ids", 3, 4) + " ORDER BY created_at DESC",
+            category_id, tenant_id, *scope_args(bot),
         )
         media = await conn.fetch(
-            "SELECT id, filename, display_name, display_name_ar, media_type, description, description_ar, url, link_type, category_id FROM media WHERE category_id = $1 AND tenant_id = $2 ORDER BY created_at DESC",
-            category_id, tenant_id,
+            "SELECT id, filename, display_name, display_name_ar, media_type, description, description_ar, url, link_type, category_id, bot_ids FROM media "
+            "WHERE category_id = $1 AND tenant_id = $2 AND " + scope_sql("bot_ids", 3, 4) + " ORDER BY created_at DESC",
+            category_id, tenant_id, *scope_args(bot),
         )
 
     doc_list = []
@@ -2435,11 +2447,24 @@ async def rename_category(
     return {"status":"updated"}
 
 @app.get("/categories/published")
-async def list_published_categories(tenant_id: str = Depends(get_current_tenant)):
+async def list_published_categories(
+    tenant_id: str = Depends(get_current_tenant),
+    bot: Bot | None = Depends(viewer_bot),
+):
+    # With a bot: only categories holding something in that bot, so a
+    # category's contents decide which bots show it.
     async with db.tenant_connection(tenant_id) as conn:
         rows = await conn.fetch(
-            "SELECT id, name FROM categories WHERE is_published = true AND tenant_id = $1 ORDER BY name",
-            tenant_id,
+            """
+            SELECT id, name FROM categories c
+            WHERE is_published = true AND tenant_id = $1
+              AND ($2::uuid IS NULL
+                   OR EXISTS (SELECT 1 FROM documents d WHERE d.category_id = c.id AND d.tenant_id = $1 AND {d})
+                   OR EXISTS (SELECT 1 FROM media m WHERE m.category_id = c.id AND m.tenant_id = $1 AND {m})
+                   OR EXISTS (SELECT 1 FROM suggested_questions q WHERE q.category_id = c.id AND q.tenant_id = $1 AND {q}))
+            ORDER BY name
+            """.format(d=scope_sql("d.bot_ids", 2, 3), m=scope_sql("m.bot_ids", 2, 3), q=scope_sql("q.bot_ids", 2, 3)),
+            tenant_id, *scope_args(bot),
         )
         return [dict(r) for r in rows]
 
@@ -2449,7 +2474,10 @@ MAX_FEATURED_QUESTIONS = 6
 
 
 @app.get("/suggested-questions/featured")
-async def list_featured_suggested_questions(tenant_id: str = Depends(get_current_tenant)):
+async def list_featured_suggested_questions(
+    tenant_id: str = Depends(get_current_tenant),
+    bot: Bot | None = Depends(viewer_bot),
+):
     # Starter prompts for the /chat welcome screen, picked from two pools:
     # Knowledge Base suggested questions (published categories only) and
     # categorized FAQ items. Order: the questions a tenant admin starred
@@ -2468,7 +2496,7 @@ async def list_featured_suggested_questions(tenant_id: str = Depends(get_current
                        sq.is_featured, sq.click_count
                 FROM suggested_questions sq
                 JOIN categories c ON c.id = sq.category_id AND c.tenant_id = sq.tenant_id
-                WHERE sq.tenant_id = $1 AND c.is_published = true
+                WHERE sq.tenant_id = $1 AND c.is_published = true AND {sq}
                 UNION ALL
                 SELECT f.id, 'faq' AS source, NULL::uuid AS category_id,
                        fc.name_en AS category_name, fc.name_ar AS category_name_ar,
@@ -2476,15 +2504,15 @@ async def list_featured_suggested_questions(tenant_id: str = Depends(get_current
                        false AS is_featured, f.click_count
                 FROM faq_items f
                 JOIN faq_categories fc ON fc.id = f.category_id AND fc.tenant_id = f.tenant_id
-                WHERE f.tenant_id = $1
+                WHERE f.tenant_id = $1 AND {f}
             ) q
             ORDER BY is_featured DESC,
                      CASE WHEN is_featured THEN 0 ELSE click_count END DESC,
                      (coalesce(answer, '') <> '') DESC,
                      md5(id::text || current_date::text)
             LIMIT $2
-            """,
-            tenant_id, MAX_FEATURED_QUESTIONS,
+            """.format(sq=scope_sql("sq.bot_ids", 3, 4), f=scope_sql("f.bot_ids", 3, 4)),
+            tenant_id, MAX_FEATURED_QUESTIONS, *scope_args(bot),
         )
         return [dict(r) for r in rows]
 
@@ -2551,6 +2579,7 @@ async def list_suggested_questions(
     category_id: str,
     tenant_id: str = Depends(get_current_tenant),
     role: str = Depends(get_current_role),
+    bot: Bot | None = Depends(viewer_bot),
 ):
     # Any logged-in tenant member, not admin-only: the regular /chat page
     # (chat-page.ts -> SuggestedQuestionsService.list()) calls this to show
@@ -2569,8 +2598,9 @@ async def list_suggested_questions(
             if not published:
                 raise HTTPException(status_code=404, detail="Category not found")
         rows = await conn.fetch(
-            "SELECT id, question, answer, question_ar, answer_ar, is_featured FROM suggested_questions WHERE category_id = $1 AND tenant_id = $2 ORDER BY is_featured DESC, created_at",
-            category_id, tenant_id,
+            "SELECT id, question, answer, question_ar, answer_ar, is_featured, bot_ids FROM suggested_questions "
+            "WHERE category_id = $1 AND tenant_id = $2 AND " + scope_sql("bot_ids", 3, 4) + " ORDER BY is_featured DESC, created_at",
+            category_id, tenant_id, *scope_args(bot),
         )
         return [dict(r) for r in rows]
 
@@ -2702,6 +2732,7 @@ class SuggestedQuestionRequest(BaseModel):
     category_id:str 
     question:str
     answer:str = ""
+    bot_ids: list[str] | None = None
 
 
 class FaqItemRequest(BaseModel):
@@ -2714,12 +2745,16 @@ class FaqItemRequest(BaseModel):
     question_ar: str | None = None
     answer_ar: str | None = None
     category_id: str | None = None
+    # None on an edit keeps the entry's bots as they are.
+    bot_ids: list[str] | None = None
 
 
 class ErrorSolutionRequest(BaseModel):
     error_text: str
     solution_text: str
     category_id: str | None = None
+    # None on an edit keeps the entry's bots as they are.
+    bot_ids: list[str] | None = None
 
 @app.post("/suggested-questions")
 async def add_suggested_question(
@@ -2729,13 +2764,14 @@ async def add_suggested_question(
     question_en, answer_en, question_ar, answer_ar = _translate_question_pair(body.question, body.answer, tenant_id=tenant_id)
 
     async with db.tenant_connection(tenant_id) as conn:
+        sq_bot_ids = await clean_bot_ids(conn, tenant_id, body.bot_ids)
         row=await conn.fetchrow(
             """
-            INSERT INTO suggested_questions(tenant_id,category_id,question,answer,question_ar,answer_ar)
-            VALUES ($1,$2,$3,$4,$5,$6)
-            RETURNING id,question,answer,question_ar,answer_ar
+            INSERT INTO suggested_questions(tenant_id,category_id,question,answer,question_ar,answer_ar,bot_ids)
+            VALUES ($1,$2,$3,$4,$5,$6,$7)
+            RETURNING id,question,answer,question_ar,answer_ar,bot_ids
             """,
-            tenant_id,body.category_id,question_en,answer_en,question_ar,answer_ar
+            tenant_id,body.category_id,question_en,answer_en,question_ar,answer_ar,sq_bot_ids
         )
         return dict(row)
     
@@ -2922,6 +2958,7 @@ class MediaLinkRequest(BaseModel):
     category_id:str
     link_type:str = "other"
     display_name: str | None = None
+    bot_ids: list[str] | None = None
 
 @app.post("/media/link")
 async def add_media_link(
@@ -2937,13 +2974,14 @@ async def add_media_link(
     display_name_ar = _translate_ar_safe(body.display_name, tenant_id=tenant_id)
 
     async with db.tenant_connection(tenant_id) as conn :
+        link_bot_ids = await clean_bot_ids(conn, tenant_id, body.bot_ids)
         row=await conn.fetchrow(
             """
-            INSERT INTO media (tenant_id, filename, file_path, media_type, description, embedding, category_id, url, link_type, display_name, description_ar, display_name_ar)
-            VALUES ($1, $2, $3, 'link', $4, $5, $6, $7, $8, $9, $10, $11)
-            RETURNING id, description, url, link_type, display_name, description_ar, display_name_ar
+            INSERT INTO media (tenant_id, filename, file_path, media_type, description, embedding, category_id, url, link_type, display_name, description_ar, display_name_ar, bot_ids)
+            VALUES ($1, $2, $3, 'link', $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            RETURNING id, description, url, link_type, display_name, description_ar, display_name_ar, bot_ids
             """,
-            tenant_id,"external_link","",body.description,embedding_str,body.category_id,body.url,body.link_type,body.display_name,description_ar,display_name_ar,
+            tenant_id,"external_link","",body.description,embedding_str,body.category_id,body.url,body.link_type,body.display_name,description_ar,display_name_ar,link_bot_ids,
         )
         await log_detached(tenant_id, actor_id, 'media.add_link', body.description or body.url)
         return dict(row)
@@ -3032,7 +3070,7 @@ async def get_user_conversations(
 
         conversations=await conn.fetch(
             """
-            SELECT id, created_at
+            SELECT id, created_at, bot_id
             FROM conversations
             WHERE user_id = $1 AND tenant_id = $2
             ORDER BY created_at DESC
@@ -3085,7 +3123,7 @@ async def get_my_conversations(
     async with db.tenant_connection(tenant_id) as conn:
         conversations = await conn.fetch(
             """
-            SELECT id, created_at
+            SELECT id, created_at, bot_id
             FROM conversations
             WHERE user_id = $1 AND tenant_id = $2
             ORDER BY created_at DESC
@@ -3112,6 +3150,7 @@ async def get_my_conversations(
             result.append({
                 "conversation_id": str(convo["id"]),
                 "started_at": convo["created_at"],
+                "bot_id": str(convo["bot_id"]),
                 "messages": [
                     {"role": m["role"], "content": m["content"], "created_at": m["created_at"]}
                     for m in messages
@@ -3128,11 +3167,15 @@ async def get_my_conversations(
 
 
 @app.get("/faq")
-async def list_faq(tenant_id: str = Depends(get_current_tenant)):
+async def list_faq(
+    tenant_id: str = Depends(get_current_tenant),
+    bot: Bot | None = Depends(viewer_bot),
+):
     async with db.tenant_connection(tenant_id) as conn:
         rows = await conn.fetch(
-            "SELECT id, question, answer, question_ar, answer_ar, category_id FROM faq_items WHERE tenant_id = $1 ORDER BY created_at",
-            tenant_id,
+            "SELECT id, question, answer, question_ar, answer_ar, category_id, bot_ids FROM faq_items "
+            "WHERE tenant_id = $1 AND " + scope_sql("bot_ids", 2, 3) + " ORDER BY created_at",
+            tenant_id, *scope_args(bot),
         )
         return [dict(r) for r in rows]
 
@@ -3148,13 +3191,14 @@ async def create_faq_item(
     )
     async with db.tenant_connection(tenant_id) as conn:
         await validate_category_id(conn, tenant_id, body.category_id)
+        faq_bot_ids = await clean_bot_ids(conn, tenant_id, body.bot_ids)
         row = await conn.fetchrow(
             """
-            INSERT INTO faq_items (tenant_id, question, answer, question_ar, answer_ar, category_id)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            RETURNING id, question, answer, question_ar, answer_ar, category_id
+            INSERT INTO faq_items (tenant_id, question, answer, question_ar, answer_ar, category_id, bot_ids)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id, question, answer, question_ar, answer_ar, category_id, bot_ids
             """,
-            tenant_id, question, answer, question_ar, answer_ar, body.category_id,
+            tenant_id, question, answer, question_ar, answer_ar, body.category_id, faq_bot_ids,
         )
     await index_entry("faq_items", tenant_id, row["id"])
     await log_detached(tenant_id, actor_id, 'faq.create', (body.question or body.question_ar or ''))
@@ -3173,9 +3217,11 @@ async def update_faq_item(
     )
     async with db.tenant_connection(tenant_id) as conn:
         await validate_category_id(conn, tenant_id, body.category_id)
+        faq_bot_ids = None if body.bot_ids is None else await clean_bot_ids(conn, tenant_id, body.bot_ids)
         result = await conn.execute(
-            "UPDATE faq_items SET question = $1, answer = $2, question_ar = $3, answer_ar = $4, category_id = $5 WHERE id = $6 AND tenant_id = $7",
-            question, answer, question_ar, answer_ar, body.category_id, faq_id, tenant_id,
+            "UPDATE faq_items SET question = $1, answer = $2, question_ar = $3, answer_ar = $4, category_id = $5, "
+            "bot_ids = COALESCE($8::uuid[], bot_ids) WHERE id = $6 AND tenant_id = $7",
+            question, answer, question_ar, answer_ar, body.category_id, faq_id, tenant_id, faq_bot_ids,
         )
     if result == "UPDATE 0":
         raise HTTPException(status_code=404, detail="FAQ item not found")
@@ -3208,7 +3254,7 @@ async def delete_faq_item(
 async def list_error_solutions(tenant_id: str = Depends(require_vita_care_tenant)):
     async with db.tenant_connection(tenant_id) as conn:
         rows = await conn.fetch(
-            "SELECT id, error_text, solution_text, error_text_ar, solution_text_ar, category_id FROM error_solutions WHERE tenant_id = $1 ORDER BY created_at",
+            "SELECT id, error_text, solution_text, error_text_ar, solution_text_ar, category_id, bot_ids FROM error_solutions WHERE tenant_id = $1 ORDER BY created_at",
             tenant_id,
         )
         return [dict(r) for r in rows]
@@ -3224,13 +3270,14 @@ async def create_error_solution(
     solution_text_ar = _translate_ar_safe(body.solution_text, tenant_id=tenant_id)
     async with db.tenant_connection(tenant_id) as conn:
         await validate_category_id(conn, tenant_id, body.category_id)
+        es_bot_ids = await clean_bot_ids(conn, tenant_id, body.bot_ids)
         row = await conn.fetchrow(
             """
-            INSERT INTO error_solutions (tenant_id, error_text, solution_text, error_text_ar, solution_text_ar, category_id)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            RETURNING id, error_text, solution_text, error_text_ar, solution_text_ar, category_id
+            INSERT INTO error_solutions (tenant_id, error_text, solution_text, error_text_ar, solution_text_ar, category_id, bot_ids)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id, error_text, solution_text, error_text_ar, solution_text_ar, category_id, bot_ids
             """,
-            tenant_id, body.error_text, body.solution_text, error_text_ar, solution_text_ar, body.category_id,
+            tenant_id, body.error_text, body.solution_text, error_text_ar, solution_text_ar, body.category_id, es_bot_ids,
         )
     await index_entry("error_solutions", tenant_id, row["id"])
     await log_detached(tenant_id, actor_id, 'error_solution.create', body.error_text)
@@ -3248,9 +3295,11 @@ async def update_error_solution(
     solution_text_ar = _translate_ar_safe(body.solution_text, tenant_id=tenant_id)
     async with db.tenant_connection(tenant_id) as conn:
         await validate_category_id(conn, tenant_id, body.category_id)
+        es_bot_ids = None if body.bot_ids is None else await clean_bot_ids(conn, tenant_id, body.bot_ids)
         result = await conn.execute(
-            "UPDATE error_solutions SET error_text = $1, solution_text = $2, error_text_ar = $3, solution_text_ar = $4, category_id = $5 WHERE id = $6 AND tenant_id = $7",
-            body.error_text, body.solution_text, error_text_ar, solution_text_ar, body.category_id, error_solution_id, tenant_id,
+            "UPDATE error_solutions SET error_text = $1, solution_text = $2, error_text_ar = $3, solution_text_ar = $4, category_id = $5, "
+            "bot_ids = COALESCE($8::uuid[], bot_ids) WHERE id = $6 AND tenant_id = $7",
+            body.error_text, body.solution_text, error_text_ar, solution_text_ar, body.category_id, error_solution_id, tenant_id, es_bot_ids,
         )
     if result == "UPDATE 0":
         raise HTTPException(status_code=404, detail="Error solution not found")
@@ -3282,6 +3331,7 @@ async def delete_error_solution(
 @app.post("/error-solutions/import-excel")
 async def import_error_solutions_excel(
     file: UploadFile = File(...),
+    bot_ids: str | None = Form(None),
     tenant_id: str = Depends(require_vita_care_admin),
     actor_id: str = Depends(get_current_user_id),
 ):
@@ -3299,6 +3349,7 @@ async def import_error_solutions_excel(
     skipped = 0
 
     async with db.tenant_connection(tenant_id) as conn:
+        import_bot_ids = await clean_bot_ids(conn, tenant_id, parse_form_bot_ids(bot_ids))
         for row in data_rows:
             try:
                 error_text = row[0].strip() if len(row) > 0 else ""
@@ -3309,8 +3360,8 @@ async def import_error_solutions_excel(
                     continue
 
                 created_ids.append(await conn.fetchval(
-                    "INSERT INTO error_solutions (tenant_id, error_text, solution_text) VALUES ($1, $2, $3) RETURNING id",
-                    tenant_id, error_text, solution_text,
+                    "INSERT INTO error_solutions (tenant_id, error_text, solution_text, bot_ids) VALUES ($1, $2, $3, $4) RETURNING id",
+                    tenant_id, error_text, solution_text, import_bot_ids,
                 ))
             except Exception:
                 skipped += 1
@@ -3326,15 +3377,20 @@ async def import_error_solutions_excel(
 
 
 @app.get("/faq/combined")
-async def list_faq_combined(tenant_id: str = Depends(require_vita_care_tenant)):
+async def list_faq_combined(
+    tenant_id: str = Depends(require_vita_care_tenant),
+    bot: Bot | None = Depends(viewer_bot),
+):
     async with db.tenant_connection(tenant_id) as conn:
         faq_rows = await conn.fetch(
-            "SELECT id, question, answer, question_ar, answer_ar FROM faq_items WHERE tenant_id = $1 ORDER BY created_at",
-            tenant_id,
+            "SELECT id, question, answer, question_ar, answer_ar FROM faq_items "
+            "WHERE tenant_id = $1 AND " + scope_sql("bot_ids", 2, 3) + " ORDER BY created_at",
+            tenant_id, *scope_args(bot),
         )
         error_rows = await conn.fetch(
-            "SELECT id, error_text, solution_text, error_text_ar, solution_text_ar FROM error_solutions WHERE tenant_id = $1 ORDER BY created_at",
-            tenant_id,
+            "SELECT id, error_text, solution_text, error_text_ar, solution_text_ar FROM error_solutions "
+            "WHERE tenant_id = $1 AND " + scope_sql("bot_ids", 2, 3) + " ORDER BY created_at",
+            tenant_id, *scope_args(bot),
         )
 
     combined = [
@@ -3355,7 +3411,10 @@ async def list_faq_combined(tenant_id: str = Depends(require_vita_care_tenant)):
 
 
 @app.get("/videos")
-async def list_videos(tenant_id: str = Depends(require_vita_care_tenant)):
+async def list_videos(
+    tenant_id: str = Depends(require_vita_care_tenant),
+    bot: Bot | None = Depends(viewer_bot),
+):
     # Member-facing: the admin's uploaded YouTube links (media_type='link',
     # link_type='youtube'), restricted to published categories only — same
     # visibility rule member-facing FAQ/document browsing already uses
@@ -3369,10 +3428,10 @@ async def list_videos(tenant_id: str = Depends(require_vita_care_tenant)):
             FROM media m
             JOIN categories c ON c.id = m.category_id
             WHERE m.tenant_id = $1 AND m.media_type = 'link' AND m.link_type = 'youtube'
-                  AND c.is_published = true
+                  AND c.is_published = true AND {in_bot}
             ORDER BY c.name, m.created_at DESC
-            """,
-            tenant_id,
+            """.format(in_bot=scope_sql("m.bot_ids", 2, 3)),
+            tenant_id, *scope_args(bot),
         )
     return [dict(r) for r in rows]
 

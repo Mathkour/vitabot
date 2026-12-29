@@ -89,6 +89,7 @@ def _row_to_item(r) -> dict:
         "answered_at": r["answered_at"],
         "answered_by_name": r["answered_by_name"],
         "times_asked": r["times_asked"],
+        "bot_id": str(r["bot_id"]) if r["bot_id"] else None,
     }
 
 
@@ -119,7 +120,7 @@ async def list_unanswered_questions(
             rows = await conn.fetch(
                 f"""
                 SELECT q.id, q.question, q.status, q.created_at, q.user_id, q.category_id,
-                       q.answer, q.answered_at,
+                       q.answer, q.answered_at, q.bot_id,
                        u.username, u.email, c.name AS company_name, cat.name AS category_name,
                        COALESCE(ab.username, ab.email) AS answered_by_name,
                        (SELECT count(*) FROM unanswered_questions o
@@ -250,6 +251,20 @@ async def save_answer(conn, tenant_id: str, admin_id: str, question_id: str, ans
                OR (status = 'open' AND lower(btrim(question)) = lower(btrim($7))))
         """,
         answer, admin_id, chunk_id, category_id, tenant_id, question_id, target["question"],
+    )
+    # The answer is found by every bot its questions were asked in (a NULL
+    # bot_id is the default bot), and no other.
+    await conn.execute(
+        """
+        UPDATE chunks SET bot_ids = COALESCE((
+            SELECT array_agg(DISTINCT COALESCE(q.bot_id, b.id))
+            FROM unanswered_questions q
+            LEFT JOIN bots b ON b.tenant_id = q.tenant_id AND b.is_default
+            WHERE q.chunk_id = $1 AND q.tenant_id = $2
+        ), '{}')
+        WHERE id = $1 AND tenant_id = $2
+        """,
+        chunk_id, tenant_id,
     )
     reply = (_ANSWERED_PREFIX_AR if _ARABIC_RE.search(target["question"]) else _ANSWERED_PREFIX_EN) + answer
     for r in newly_answered:
