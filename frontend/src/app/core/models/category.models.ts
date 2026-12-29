@@ -2,6 +2,8 @@ export interface Category {
   id: string;
   name: string;
   is_published?: boolean;
+  /** Bots this category, and everything in it, is in; empty = the main bot. */
+  bot_ids?: string[];
 }
 
 export type LinkType = 'youtube' | 'google_drive' | 'other';

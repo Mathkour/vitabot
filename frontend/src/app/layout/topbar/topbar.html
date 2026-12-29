@@ -45,6 +45,17 @@
       }
     </div>
   }
+  @if (showAdminBotSwitcher()) {
+    <div class="topbar__bot" [title]="lang.translate('bots.adminSwitcherHint')">
+      <span class="material-symbols-outlined">smart_toy</span>
+      <app-dropdown-select
+        class="topbar__bot-select"
+        [options]="bots.adminBotOptions()"
+        [value]="bots.adminBotId()"
+        (valueChange)="bots.setAdminBot($event)"
+      />
+    </div>
+  }
   <div class="topbar__spacer"></div>
 
   <div class="topbar__actions">

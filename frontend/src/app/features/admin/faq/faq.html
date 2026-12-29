@@ -36,30 +36,24 @@
     }
   </div>
 
-  @if (showBots() && (activeTab() === 'faq' || activeTab() === 'errorSolutions')) {
-    <div class="faq-admin__bots-bar">
-      <span class="faq-admin__bots-label">
-        <span class="material-symbols-outlined">smart_toy</span>
-        {{ lang.translate('bots.availableIn') }}
-      </span>
-      <app-bot-picker
-        [bots]="allBots()"
-        [value]="newBotIds()"
-        [label]="lang.translate('bots.availableIn')"
-        (valueChange)="setNewBotIds($event)"
-      />
-      <span class="faq-admin__bots-label faq-admin__bots-label--filter">
-        <span class="material-symbols-outlined">filter_list</span>
-        {{ lang.translate('bots.filter') }}
-      </span>
-      <app-dropdown-select
-        class="faq-admin__bots-filter"
-        [options]="botFilterOptions()"
-        [value]="botFilter()"
-        (valueChange)="setBotFilter($event)"
-      />
-    </div>
-  }
+  <!-- "Available in" for a new item: shown inside each add form. -->
+  <ng-template #availableIn>
+    @if (showBots()) {
+      <div class="faq-admin__bots-bar">
+        <span class="faq-admin__bots-label">
+          <span class="material-symbols-outlined">smart_toy</span>
+          {{ lang.translate('bots.availableIn') }}
+        </span>
+        <app-bot-picker
+          [bots]="allBots()"
+          [value]="newBotIds()"
+          [label]="lang.translate('bots.availableIn')"
+          (valueChange)="setNewBotIds($event)"
+        />
+      </div>
+    }
+  </ng-template>
+
 
   @if (activeTab() === 'faq') {
     <div class="card faq-admin__card">
@@ -67,7 +61,39 @@
         <p class="error-text">{{ addError() }}</p>
       }
 
+      <div class="faq-admin__toolbar">
+        <button
+          type="button"
+          class="btn"
+          [class.btn-primary]="addPanel() !== 'faq'"
+          [class.btn-secondary]="addPanel() === 'faq'"
+          [attr.aria-expanded]="addPanel() === 'faq'"
+          (click)="toggleAddPanel('faq')"
+        >
+          <span class="material-symbols-outlined">{{ addPanel() === 'faq' ? 'close' : 'add' }}</span>
+          {{ lang.translate(addPanel() === 'faq' ? 'common.cancel' : 'faqAdmin.addFaq') }}
+        </button>
+        <button
+          type="button"
+          class="faq-admin__uncategorized-toggle"
+          [class.faq-admin__uncategorized-toggle--active]="uncategorizedOnly()"
+          (click)="toggleUncategorizedOnly()"
+        >
+          <span class="material-symbols-outlined">label_off</span>
+          {{ lang.translate('faqAdmin.uncategorizedFilter') }}
+          @if (uncategorizedCount() > 0) {
+            <span class="faq-admin__badge faq-admin__badge--count">{{ uncategorizedCount() }}</span>
+          }
+        </button>
+      </div>
+
+      @if (addPanel() === 'faq') {
       <div class="faq-admin__form">
+        @if (!newCategoryId()) {
+          <ng-container [ngTemplateOutlet]="availableIn" />
+        } @else if (showBots()) {
+          <p class="faq-admin__hint">{{ lang.translate('bots.followsCategory') }}</p>
+        }
         <input
           class="faq-admin__input"
           type="text"
@@ -105,7 +131,7 @@
           (ngModelChange)="newCategoryId.set($event)"
         >
           <option value="">{{ lang.translate('faqAdmin.uncategorizedOption') }}</option>
-          @for (category of categories(); track category.id) {
+          @for (category of visibleCategories(); track category.id) {
             <option [value]="category.id">{{ categoryName(category.id) }}</option>
           }
         </select>
@@ -119,19 +145,7 @@
           {{ isAdding() ? lang.translate('faqAdmin.adding') : lang.translate('faqAdmin.add') }}
         </button>
       </div>
-
-      <button
-        type="button"
-        class="faq-admin__uncategorized-toggle"
-        [class.faq-admin__uncategorized-toggle--active]="uncategorizedOnly()"
-        (click)="toggleUncategorizedOnly()"
-      >
-        <span class="material-symbols-outlined">label_off</span>
-        {{ lang.translate('faqAdmin.uncategorizedFilter') }}
-        @if (uncategorizedCount() > 0) {
-          <span class="faq-admin__badge faq-admin__badge--count">{{ uncategorizedCount() }}</span>
-        }
-      </button>
+      }
 
       @if (loadError()) {
         <p class="error-text">{{ loadError() }}</p>
@@ -197,7 +211,7 @@
                     (ngModelChange)="editCategoryId.set($event)"
                   >
                     <option value="">{{ lang.translate('faqAdmin.uncategorizedOption') }}</option>
-                    @for (category of categories(); track category.id) {
+                    @for (category of visibleCategories(); track category.id) {
                       <option [value]="category.id">{{ categoryName(category.id) }}</option>
                     }
                   </select>
@@ -230,7 +244,7 @@
                   } @else {
                     <span class="faq-admin__badge faq-admin__badge--uncategorized">{{ lang.translate('faqAdmin.uncategorizedOption') }}</span>
                   }
-                  @if (showBots()) {
+                  @if (showBots() && !item.category_id) {
                     <app-bot-tags [bots]="allBots()" [botIds]="item.bot_ids" kind="faq_items" [itemId]="item.id" (changed)="onBotsChanged('faq_items', item.id, $event)" />
                   }
                 </div>
@@ -311,11 +325,11 @@
           <span class="faq-admin__spinner"></span>
           {{ lang.translate('common.loading') }}
         </div>
-      } @else if (categories().length === 0) {
+      } @else if (visibleCategories().length === 0) {
         <p class="faq-admin__empty">{{ lang.translate('faqAdmin.noCategories') }}</p>
       } @else {
         <ul class="faq-admin__list">
-          @for (category of categories(); track category.id; let first = $first; let last = $last) {
+          @for (category of visibleCategories(); track category.id; let first = $first; let last = $last) {
             <li class="faq-admin__item" [class.faq-admin__item--top]="editingCategoryId() === category.id">
               @if (editingCategoryId() === category.id) {
                 <span class="material-symbols-outlined faq-admin__item-icon">category</span>
@@ -368,6 +382,15 @@
                 <div class="faq-admin__item-body">
                   <span class="faq-admin__item-question">{{ category.name_en }} / {{ category.name_ar }}</span>
                   <span class="faq-admin__item-answer">{{ lang.translate('faqAdmin.displayOrder') }}: {{ category.display_order }}</span>
+                  @if (showBots()) {
+                    <app-bot-picker
+                      [bots]="allBots()"
+                      [value]="categoryBotIds(category)"
+                      [label]="lang.translate('bots.availableIn')"
+                      [disabled]="savingCategoryBotsId() === category.id"
+                      (valueChange)="setCategoryBots(category, $event)"
+                    />
+                  }
                 </div>
                 <button
                   type="button"
@@ -411,7 +434,32 @@
       }
     </div>
   } @else if (activeTab() === 'errorSolutions') {
+    <div class="faq-admin__toolbar">
+      <button
+        type="button"
+        class="btn"
+        [class.btn-primary]="addPanel() !== 'errorSolution'"
+        [class.btn-secondary]="addPanel() === 'errorSolution'"
+        [attr.aria-expanded]="addPanel() === 'errorSolution'"
+        (click)="toggleAddPanel('errorSolution')"
+      >
+        <span class="material-symbols-outlined">{{ addPanel() === 'errorSolution' ? 'close' : 'add' }}</span>
+        {{ lang.translate(addPanel() === 'errorSolution' ? 'common.cancel' : 'errorSolutionsAdmin.addNew') }}
+      </button>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        [attr.aria-expanded]="addPanel() === 'import'"
+        (click)="toggleAddPanel('import')"
+      >
+        <span class="material-symbols-outlined">{{ addPanel() === 'import' ? 'close' : 'upload_file' }}</span>
+        {{ lang.translate(addPanel() === 'import' ? 'common.cancel' : 'errorSolutionsAdmin.importTitle') }}
+      </button>
+    </div>
+
+    @if (addPanel() === 'import') {
     <div class="card faq-admin__card">
+      <ng-container [ngTemplateOutlet]="availableIn" />
       <div class="faq-admin__import-hd">
         <span class="material-symbols-outlined">upload_file</span>
         <strong>{{ lang.translate('errorSolutionsAdmin.importTitle') }}</strong>
@@ -451,13 +499,20 @@
         </button>
       </div>
     </div>
+    }
 
     <div class="card faq-admin__card">
       @if (esAddError()) {
         <p class="error-text">{{ esAddError() }}</p>
       }
 
+      @if (addPanel() === 'errorSolution') {
       <div class="faq-admin__form">
+        @if (!esNewCategoryId()) {
+          <ng-container [ngTemplateOutlet]="availableIn" />
+        } @else if (showBots()) {
+          <p class="faq-admin__hint">{{ lang.translate('bots.followsCategory') }}</p>
+        }
         <input
           class="faq-admin__input"
           type="text"
@@ -478,7 +533,7 @@
           (ngModelChange)="esNewCategoryId.set($event)"
         >
           <option value="">{{ lang.translate('faqAdmin.uncategorizedOption') }}</option>
-          @for (category of categories(); track category.id) {
+          @for (category of visibleCategories(); track category.id) {
             <option [value]="category.id">{{ categoryName(category.id) }}</option>
           }
         </select>
@@ -492,19 +547,22 @@
           {{ esIsAdding() ? lang.translate('errorSolutionsAdmin.adding') : lang.translate('errorSolutionsAdmin.add') }}
         </button>
       </div>
+      }
 
-      <button
-        type="button"
-        class="faq-admin__uncategorized-toggle"
-        [class.faq-admin__uncategorized-toggle--active]="esUncategorizedOnly()"
-        (click)="toggleEsUncategorizedOnly()"
-      >
-        <span class="material-symbols-outlined">label_off</span>
-        {{ lang.translate('faqAdmin.uncategorizedFilter') }}
-        @if (esUncategorizedCount() > 0) {
-          <span class="faq-admin__badge faq-admin__badge--count">{{ esUncategorizedCount() }}</span>
-        }
-      </button>
+      <div class="faq-admin__toolbar">
+        <button
+          type="button"
+          class="faq-admin__uncategorized-toggle"
+          [class.faq-admin__uncategorized-toggle--active]="esUncategorizedOnly()"
+          (click)="toggleEsUncategorizedOnly()"
+        >
+          <span class="material-symbols-outlined">label_off</span>
+          {{ lang.translate('faqAdmin.uncategorizedFilter') }}
+          @if (esUncategorizedCount() > 0) {
+            <span class="faq-admin__badge faq-admin__badge--count">{{ esUncategorizedCount() }}</span>
+          }
+        </button>
+      </div>
 
       @if (esLoadError()) {
         <p class="error-text">{{ esLoadError() }}</p>
@@ -552,7 +610,7 @@
                     (ngModelChange)="esEditCategoryId.set($event)"
                   >
                     <option value="">{{ lang.translate('faqAdmin.uncategorizedOption') }}</option>
-                    @for (category of categories(); track category.id) {
+                    @for (category of visibleCategories(); track category.id) {
                       <option [value]="category.id">{{ categoryName(category.id) }}</option>
                     }
                   </select>
@@ -585,7 +643,7 @@
                   } @else {
                     <span class="faq-admin__badge faq-admin__badge--uncategorized">{{ lang.translate('faqAdmin.uncategorizedOption') }}</span>
                   }
-                  @if (showBots()) {
+                  @if (showBots() && !item.category_id) {
                     <app-bot-tags [bots]="allBots()" [botIds]="item.bot_ids" kind="error_solutions" [itemId]="item.id" (changed)="onBotsChanged('error_solutions', item.id, $event)" />
                   }
                 </div>

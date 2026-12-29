@@ -26,6 +26,7 @@ import { ConversationsService } from '../../../core/services/conversations.servi
 import { LanguageService } from '../../../core/services/language.service';
 import { SuggestedQuestionsService } from '../../../core/services/suggested-questions.service';
 import { SupportTicketsService } from '../../../core/services/support-tickets.service';
+import { BotSwitcher } from '../../../shared/bot-switcher/bot-switcher';
 import { DisplayNamePipe } from '../../../shared/pipes/display-name.pipe';
 import { extractYoutubeId } from '../../../shared/utils/youtube';
 import { MicLevelMonitor } from '../../../shared/utils/mic-level';
@@ -36,7 +37,7 @@ type VoiceStatus = 'idle' | 'listening' | 'thinking' | 'speaking';
 const MAX_TEXTAREA_HEIGHT_PX = 150;
 @Component({
   selector: 'app-chat-page',
-  imports: [FormsModule, DatePipe, DisplayNamePipe],
+  imports: [FormsModule, DatePipe, DisplayNamePipe, BotSwitcher],
   templateUrl: './chat-page.html',
   styleUrl: './chat-page.scss',
 })

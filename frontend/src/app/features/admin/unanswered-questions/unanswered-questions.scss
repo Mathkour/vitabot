@@ -77,10 +77,6 @@
   margin-bottom: 8px;
 }
 
-.uq__bot-filter {
-  min-width: 180px;
-}
-
 .uq__search {
   display: flex;
   align-items: center;
@@ -303,10 +299,6 @@
 @media (max-width: 640px) {
   .uq__filters {
     flex-wrap: wrap;
-    width: 100%;
-  }
-
-  .uq__bot-filter {
     width: 100%;
   }
 

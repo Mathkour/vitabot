@@ -242,43 +242,68 @@
   }
 }
 
-/* ── Manage / Library tabs ───────────────────────────────── */
-
-.kb__tabs {
+.kb__detail-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
-  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
-.kb__tab {
+/* ── Add content panel ───────────────────────────────────── */
+
+.kb__add-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kb__add-panel-hd {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+}
+
+.kb__add-types {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  padding: 10px 16px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
-
-  .material-symbols-outlined { font-size: 18px; }
-
-  &:hover {
-    color: var(--color-text);
-  }
-
-  &--active {
-    color: var(--color-accent);
-    border-bottom-color: var(--color-accent);
-  }
 }
 
-/* ── Library sub-tabs ────────────────────────────────────── */
+.kb__add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── List: type chips + bot filter ───────────────────────── */
+
+.kb__list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kb__chip-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  background: var(--color-border);
+  color: var(--color-text);
+}
+
+.kb__subtab--active .kb__chip-count {
+  background: var(--color-primary-contrast);
+  color: var(--color-accent);
+}
+
+/* ── Type chips (list and Add panel) ─────────────────────── */
 
 .kb__subtabs {
   display: flex;
@@ -304,7 +329,8 @@
 
   .material-symbols-outlined { font-size: 16px; }
 
-  &:hover {
+  // Not on the active one: its accent text would vanish on the accent fill.
+  &:not(&--active):hover {
     border-color: var(--color-accent);
     color: var(--color-accent);
   }
@@ -316,22 +342,7 @@
   }
 }
 
-/* ── Upload cards ────────────────────────────────────────── */
-
-.kb__upload-row {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1rem;
-  align-items: stretch;
-
-  @media (max-width: 700px) {
-    grid-template-columns: 1fr;
-  }
-}
-
-.kb__upload-card--file {
-  width: 100%;
-}
+/* ── Add forms ───────────────────────────────────────────── */
 
 .kb__doc-controls {
   display: flex;
@@ -354,31 +365,6 @@
 
   > .btn {
     flex-shrink: 0;
-  }
-}
-
-.kb__upload-card {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  gap: 12px;
-}
-
-.kb__upload-card > .kb__file-label,
-.kb__upload-card > .kb__media-actions {
-  margin-top: auto;
-}
-
-.kb__upload-card-hd {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-
-  .material-symbols-outlined {
-    font-size: 20px;
-    color: var(--color-accent);
   }
 }
 
@@ -990,13 +976,12 @@
   }
 }
 
-/* Bots: "Available in" for new content (Manage) and the bot filter (Library). */
+/* Bots: the category's "Available in", under its title. */
 .kb__bots-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-bottom: 14px;
   padding: 10px 14px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
@@ -1014,4 +999,7 @@
   .material-symbols-outlined { font-size: 18px; }
 }
 
-.kb__bots-filter { min-width: 200px; }
+.kb__bots-hint {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}

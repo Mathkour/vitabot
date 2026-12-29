@@ -22,14 +22,6 @@
       }
     </div>
     <div class="uq__filters">
-      @if (showBots()) {
-        <app-dropdown-select
-          class="uq__bot-filter"
-          [options]="botFilterOptions()"
-          [value]="botFilter()"
-          (valueChange)="setBotFilter($event)"
-        />
-      }
       <label class="uq__search">
         <span class="material-symbols-outlined">search</span>
         <input

@@ -367,13 +367,23 @@
   }
 }
 
-/* Bots: "Available in" for new entries and the list's bot filter. */
+/* Add button + list filters; the add forms stay folded until asked for. */
+.faq-admin__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+
+  .faq-admin__uncategorized-toggle { align-self: center; }
+}
+
+/* Bots: "Available in", inside each add form. */
 .faq-admin__bots-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-bottom: 16px;
   padding: 10px 14px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
@@ -391,5 +401,4 @@
   .material-symbols-outlined { font-size: 18px; }
 }
 
-.faq-admin__bots-label--filter { margin-inline-start: auto; }
-.faq-admin__bots-filter { min-width: 180px; }
+.faq-admin__bots-filter { min-width: 180px; margin-inline-start: auto; }

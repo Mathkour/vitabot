@@ -163,10 +163,14 @@ async def fix_answer(
                 tenant_id, rating["message_id"],
             )
             if question_id is None:
+                # bot_id: the fix teaches the bot that gave the rated answer,
+                # not the default bot (save_answer tags the chunk from it).
                 question_id = await conn.fetchval(
                     """
-                    INSERT INTO unanswered_questions (tenant_id, user_id, conversation_id, message_id, question)
-                    VALUES ($1, $2, $3, $4, $5) RETURNING id
+                    INSERT INTO unanswered_questions (tenant_id, user_id, conversation_id, message_id, question, bot_id)
+                    VALUES ($1, $2, $3, $4, $5,
+                            (SELECT bot_id FROM conversations WHERE id = $3 AND tenant_id = $1))
+                    RETURNING id
                     """,
                     tenant_id, rating["user_id"], rating["conversation_id"], rating["message_id"], rating["question"],
                 )

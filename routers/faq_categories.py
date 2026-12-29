@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 import db
 from core.auth import get_current_tenant, require_admin, require_vita_care_tenant, VITA_CARE_TENANT_ID
-from services.bots import Bot, scope_args, scope_sql, viewer_bot
+from services.bots import Bot, clean_bot_ids, scope_args, scope_sql, viewer_bot
 
 router = APIRouter(tags=["faq-categories"])
 
@@ -22,13 +22,16 @@ class FaqCategoryRequest(BaseModel):
     name_ar: str
     name_en: str
     display_order: int | None = None
+    # Only read on create (changed later via PUT /admin/categories/faq/{id}/bots):
+    # the bots this category, and every FAQ in it, is in. Empty = default bot.
+    bot_ids: list[str] | None = None
 
 
 @router.get("/admin/faq-categories")
 async def list_faq_categories(tenant_id: str = Depends(get_current_tenant)):
     async with db.tenant_connection(tenant_id) as conn:
         rows = await conn.fetch(
-            "SELECT id, name_ar, name_en, display_order, created_at FROM faq_categories "
+            "SELECT id, name_ar, name_en, display_order, created_at, bot_ids FROM faq_categories "
             "WHERE tenant_id = $1 ORDER BY display_order, created_at",
             tenant_id,
         )
@@ -41,16 +44,18 @@ async def create_faq_category(
     tenant_id: str = Depends(require_admin),
 ):
     async with db.tenant_connection(tenant_id) as conn:
+        bot_ids = await clean_bot_ids(conn, tenant_id, body.bot_ids)
         row = await conn.fetchrow(
             """
-            INSERT INTO faq_categories (tenant_id, name_ar, name_en, display_order)
+            INSERT INTO faq_categories (tenant_id, name_ar, name_en, display_order, bot_ids)
             VALUES (
                 $1, $2, $3,
-                COALESCE($4, (SELECT COALESCE(MAX(display_order), -1) + 1 FROM faq_categories WHERE tenant_id = $1))
+                COALESCE($4, (SELECT COALESCE(MAX(display_order), -1) + 1 FROM faq_categories WHERE tenant_id = $1)),
+                $5
             )
-            RETURNING id, name_ar, name_en, display_order, created_at
+            RETURNING id, name_ar, name_en, display_order, created_at, bot_ids
             """,
-            tenant_id, body.name_ar, body.name_en, body.display_order,
+            tenant_id, body.name_ar, body.name_en, body.display_order, bot_ids,
         )
     return dict(row)
 
@@ -67,7 +72,7 @@ async def update_faq_category(
             UPDATE faq_categories
             SET name_ar = $1, name_en = $2, display_order = COALESCE($3, display_order)
             WHERE id = $4 AND tenant_id = $5
-            RETURNING id, name_ar, name_en, display_order, created_at
+            RETURNING id, name_ar, name_en, display_order, created_at, bot_ids
             """,
             body.name_ar, body.name_en, body.display_order, category_id, tenant_id,
         )

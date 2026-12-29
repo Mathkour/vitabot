@@ -49,7 +49,8 @@
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 
-  &:hover {
+  // Not on the active button: its accent text would vanish on the accent fill.
+  &:not(&--active):hover {
     border-color: var(--color-accent);
     color: var(--color-accent);
   }
@@ -104,16 +105,15 @@
 
 /* ── Cards ───────────────────────────────────────────────────── */
 
-.analytics__satisfaction-head {
-  display: flex;
+.analytics__bot-note {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent);
 
-.analytics__bot-filter {
-  min-width: 160px;
+  .material-symbols-outlined { font-size: 16px; }
 }
 
 .analytics__card-label {

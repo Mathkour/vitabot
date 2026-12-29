@@ -88,6 +88,23 @@
   flex: 1;
 }
 
+/* Admin: the bot every admin page is working in. */
+.topbar__bot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-text-secondary);
+
+  > .material-symbols-outlined { font-size: 20px; }
+}
+
+.topbar__bot-select {
+  min-width: 170px;
+
+  @media (max-width: 480px) { min-width: 120px; }
+}
+
 .topbar__actions {
   display: flex;
   align-items: center;

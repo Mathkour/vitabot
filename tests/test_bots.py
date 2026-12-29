@@ -76,8 +76,9 @@ class BulkConn:
     """Checks every query's $N placeholders match the arguments passed:
     Postgres rejects a query whose arguments it doesn't use."""
 
-    def __init__(self, result_bot_ids):
+    def __init__(self, result_bot_ids, categorized=False):
         self.result_bot_ids = result_bot_ids
+        self.categorized = categorized
 
     def _check(self, sql, args):
         used = {int(n) for n in re.findall(r"\$(\d+)", sql)}
@@ -87,6 +88,8 @@ class BulkConn:
         self._check(sql, args)
         if "count(*)" in sql:
             return len(args[1])
+        if "category_id IS NOT NULL" in sql:
+            return 1 if self.categorized else None
         return "b-customer"
 
     async def fetch(self, sql, *args):
@@ -94,9 +97,9 @@ class BulkConn:
         return [{"id": "item-1", "bot_ids": self.result_bot_ids}]
 
 
-def run_bulk(monkeypatch, mode, result_bot_ids):
+def run_bulk(monkeypatch, mode, result_bot_ids, categorized=False):
     import contextlib
-    conn = BulkConn(result_bot_ids)
+    conn = BulkConn(result_bot_ids, categorized)
 
     @contextlib.asynccontextmanager
     async def fake_tc(_tenant):
@@ -124,6 +127,13 @@ def test_bulk_bot_change_refuses_to_leave_an_item_without_bots(monkeypatch):
     with pytest.raises(HTTPException) as e:
         run_bulk(monkeypatch, "remove", [])
     assert e.value.status_code == 400
+
+
+def test_bulk_bot_change_refuses_items_in_a_category(monkeypatch):
+    # A category decides its content's bots; per-item changes would be undone.
+    with pytest.raises(HTTPException) as e:
+        run_bulk(monkeypatch, "set", ["22222222-2222-2222-2222-222222222222"], categorized=True)
+    assert e.value.status_code == 409
 
 
 def test_viewer_bot_is_unfiltered_while_multi_bot_is_off(monkeypatch):

@@ -2311,6 +2311,9 @@ async def speak(
 
 class CategoryRequest(BaseModel):
     name:str
+    # The bots this category (and everything filed in it) is in; empty =
+    # the default bot.
+    bot_ids: list[str] | None = None
 
 @app.post("/transcribe")
 async def transcribe(
@@ -2330,10 +2333,11 @@ async def create_category(
 
 ):
     async with db.tenant_connection(tenant_id) as conn :
+        bot_ids = await clean_bot_ids(conn, tenant_id, body.bot_ids)
         try:
             row = await conn.fetchrow(
-                "INSERT INTO categories (tenant_id, name) VALUES ($1, $2) RETURNING id, name",
-                tenant_id,body.name,
+                "INSERT INTO categories (tenant_id, name, bot_ids) VALUES ($1, $2, $3) RETURNING id, name, bot_ids",
+                tenant_id,body.name,bot_ids,
 
             )
         except asyncpg.UniqueViolationError:
@@ -2352,12 +2356,12 @@ async def list_categories(
     async with db.tenant_connection(tenant_id) as conn:
         if role in ("admin", "superadmin"):
             rows = await conn.fetch(
-                "SELECT id, name, is_published FROM categories WHERE tenant_id = $1 ORDER BY name",
+                "SELECT id, name, is_published, bot_ids FROM categories WHERE tenant_id = $1 ORDER BY name",
                 tenant_id,
             )
         else:
             rows = await conn.fetch(
-                "SELECT id, name, is_published FROM categories WHERE tenant_id = $1 AND is_published = true ORDER BY name",
+                "SELECT id, name, is_published, bot_ids FROM categories WHERE tenant_id = $1 AND is_published = true ORDER BY name",
                 tenant_id,
             )
         return [dict(r) for r in rows]
@@ -2556,8 +2560,23 @@ async def set_suggested_question_featured(
 ):
     async with db.tenant_connection(tenant_id) as conn:
         if body.is_featured:
+            # Each bot has its own home screen, so the limit is per bot: the
+            # fullest of this question's bots decides (empty = default bot).
             count = await conn.fetchval(
-                "SELECT COUNT(*) FROM suggested_questions WHERE tenant_id = $1 AND is_featured AND id <> $2",
+                """
+                WITH d AS (SELECT id FROM bots WHERE tenant_id = $1 AND is_default),
+                     mine AS (
+                         SELECT unnest(CASE WHEN q.bot_ids = '{}' THEN ARRAY[(SELECT id FROM d)] ELSE q.bot_ids END) AS b
+                         FROM suggested_questions q WHERE q.id = $2 AND q.tenant_id = $1
+                     )
+                SELECT COALESCE(max(n), 0) FROM (
+                    SELECT b, count(*) AS n
+                    FROM suggested_questions o,
+                         unnest(CASE WHEN o.bot_ids = '{}' THEN ARRAY[(SELECT id FROM d)] ELSE o.bot_ids END) AS b
+                    WHERE o.tenant_id = $1 AND o.is_featured AND o.id <> $2 AND b IN (SELECT b FROM mine)
+                    GROUP BY b
+                ) per_bot
+                """,
                 tenant_id, question_id,
             )
             if count >= MAX_FEATURED_QUESTIONS:

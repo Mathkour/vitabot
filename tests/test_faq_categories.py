@@ -24,7 +24,7 @@ class FakeConn:
         self.error_solutions: dict[str, dict] = {}  # id -> row
 
     async def fetch(self, sql, *args):
-        if sql.startswith("SELECT id, name_ar, name_en, display_order, created_at FROM faq_categories"):
+        if sql.startswith("SELECT id, name_ar, name_en, display_order, created_at, bot_ids FROM faq_categories"):
             tenant_id = args[0]
             rows = [c for c in self.categories.values() if c["tenant_id"] == tenant_id]
             rows.sort(key=lambda c: (c["display_order"], c["created_at"]))
@@ -90,13 +90,13 @@ class FakeConn:
 
     async def fetchrow(self, sql, *args):
         if sql.strip().startswith("INSERT INTO faq_categories"):
-            tenant_id, name_ar, name_en, display_order = args
+            tenant_id, name_ar, name_en, display_order, bot_ids = args
             if display_order is None:
                 existing = [c["display_order"] for c in self.categories.values() if c["tenant_id"] == tenant_id]
                 display_order = (max(existing) + 1) if existing else 0
             row = {
                 "id": str(uuid.uuid4()), "tenant_id": tenant_id, "name_ar": name_ar, "name_en": name_en,
-                "display_order": display_order, "created_at": len(self.categories),
+                "display_order": display_order, "created_at": len(self.categories), "bot_ids": bot_ids,
             }
             self.categories[row["id"]] = row
             return {k: v for k, v in row.items() if k != "tenant_id"}

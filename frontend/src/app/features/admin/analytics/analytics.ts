@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { catchError, forkJoin, of } from 'rxjs';
 import { CompanyAnalyticsRow } from '../../../core/models/admin-overview.models';
@@ -9,12 +9,10 @@ import {
   TopQuestionEntry,
   WeakAnswerEntry,
 } from '../../../core/models/tenant-analytics.models';
-import { Bot } from '../../../core/models/bot.models';
 import { AdminOverviewService, downloadCsv } from '../../../core/services/admin-overview.service';
 import { BotsService } from '../../../core/services/bots.service';
 import { LanguageService } from '../../../core/services/language.service';
 import { TenantAnalyticsService } from '../../../core/services/tenant-analytics.service';
-import { DropdownOption, DropdownSelect } from '../../../shared/dropdown-select/dropdown-select';
 
 type RangeOption = 7 | 30 | 90;
 
@@ -36,7 +34,7 @@ interface ChartGeometry {
 
 @Component({
   selector: 'app-analytics',
-  imports: [RouterLink, DropdownSelect],
+  imports: [RouterLink],
   templateUrl: './analytics.html',
   styleUrl: './analytics.scss',
 })
@@ -46,14 +44,31 @@ export class Analytics implements OnInit {
   private readonly botsService = inject(BotsService);
   readonly lang = inject(LanguageService);
 
-  /** Satisfaction's bot filter ('' = all bots); the other cards' data doesn't record a bot. */
-  private readonly bots = signal<Bot[]>([]);
-  readonly showBots = computed(() => this.bots().length > 1);
-  readonly satisfactionBot = signal('');
-  readonly botFilterOptions = computed<DropdownOption[]>(() => [
-    { value: '', label: this.lang.translate('bots.filterAll') },
-    ...this.bots().map((b) => ({ value: b.id, label: b.name })),
-  ]);
+  /**
+   * The top bar's bot ('' = all bots). Only Satisfaction follows it: the
+   * other cards' data doesn't record a bot, which the page says.
+   */
+  private readonly satisfactionBot = this.botsService.adminBotId;
+  readonly satisfactionBotName = computed(
+    () => this.botsService.adminBots().find((b) => b.id === this.satisfactionBot())?.name ?? null,
+  );
+
+  constructor() {
+    let first = true;
+    effect(() => {
+      const botId = this.satisfactionBot();
+      if (first) {
+        first = false;
+        return;
+      }
+      untracked(() =>
+        this.analyticsService.getSatisfaction(this.range(), botId).subscribe({
+          next: (s) => this.satisfaction.set(s),
+          error: () => {},
+        }),
+      );
+    });
+  }
 
   readonly range = signal<RangeOption>(7);
   readonly rangeOptions: RangeOption[] = [7, 30, 90];
@@ -116,16 +131,8 @@ export class Analytics implements OnInit {
   });
 
   ngOnInit(): void {
-    this.botsService.list().subscribe({ next: (res) => this.bots.set(res.bots), error: () => {} });
+    this.botsService.ensureAdminBots();
     this.load();
-  }
-
-  setSatisfactionBot(botId: string): void {
-    this.satisfactionBot.set(botId);
-    this.analyticsService.getSatisfaction(this.range(), botId).subscribe({
-      next: (s) => this.satisfaction.set(s),
-      error: () => {},
-    });
   }
 
   companyName(row: CompanyAnalyticsRow): string {

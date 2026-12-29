@@ -16,6 +16,8 @@ export interface FaqCategory {
   name_en: string;
   display_order: number;
   created_at: string;
+  /** Bots this category, and every entry in it, is in; empty = the main bot. */
+  bot_ids?: string[];
 }
 
 /** GET /faq/grouped (no category_id): a lightweight per-category summary —

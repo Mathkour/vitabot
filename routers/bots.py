@@ -193,6 +193,14 @@ async def set_content_bots(
         bot_ids = await clean_bot_ids(conn, tenant_id, body.bot_ids)
         if body.mode == "set" and not bot_ids:
             raise HTTPException(status_code=400, detail="Choose at least one bot")
+        if await conn.fetchval(
+            f"SELECT 1 FROM {table} WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND category_id IS NOT NULL LIMIT 1",
+            tenant_id, body.ids,
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="This item follows its category's bots. Change the category's bots instead.",
+            )
         default_id = await conn.fetchval(
             "SELECT id FROM bots WHERE tenant_id = $1 AND is_default", tenant_id,
         )
@@ -220,3 +228,35 @@ async def set_content_bots(
             )
     await log_detached(tenant_id, actor_id, "content.bots", f"{body.kind} x{len(rows)}")
     return {"status": "updated", "updated": len(rows)}
+
+
+# Category kinds -> their table (Knowledge Base categories, FAQ categories).
+_CATEGORY_TABLES = {"kb": "categories", "faq": "faq_categories"}
+
+
+@router.put("/admin/categories/{kind}/{category_id}/bots")
+async def set_category_bots(
+    kind: str,
+    category_id: str,
+    body: BotIdsRequest,
+    tenant_id: str = Depends(require_admin),
+    actor_id: str = Depends(get_current_user_id),
+):
+    """Which bots a category is in. Everything filed in it follows (database
+    triggers), down to the search chunks."""
+    table = _CATEGORY_TABLES.get(kind)
+    if table is None:
+        raise HTTPException(status_code=400, detail="Unknown category type")
+    async with db.tenant_connection(tenant_id) as conn:
+        bot_ids = await clean_bot_ids(conn, tenant_id, body.bot_ids)
+        if not bot_ids:
+            raise HTTPException(status_code=400, detail="Choose at least one bot")
+        name_sql = "name" if kind == "kb" else "COALESCE(NULLIF(name_en, ''), name_ar)"
+        row = await conn.fetchrow(
+            f"UPDATE {table} SET bot_ids = $1 WHERE id = $2 AND tenant_id = $3 RETURNING {name_sql} AS name",
+            bot_ids, category_id, tenant_id,
+        )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    await log_detached(tenant_id, actor_id, "category.bots", row["name"] or "")
+    return {"status": "updated", "bot_ids": bot_ids}

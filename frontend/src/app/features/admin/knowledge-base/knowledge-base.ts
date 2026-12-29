@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeResourceUrl, SafeUrl } from '@angular/platform-browser';
 import { environment } from '../../../../environments/environment';
@@ -12,7 +12,6 @@ import {
   SuggestedQuestion,
 } from '../../../core/models/category.models';
 import { ExcelRow, ExcelTable } from '../../../core/models/excel.models';
-import { Bot, BotContentKind } from '../../../core/models/bot.models';
 import { BotsService, effectiveBotIds } from '../../../core/services/bots.service';
 import { CategoriesService } from '../../../core/services/categories.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
@@ -22,7 +21,6 @@ import { LanguageService } from '../../../core/services/language.service';
 import { MediaService } from '../../../core/services/media.service';
 import { SuggestedQuestionsService } from '../../../core/services/suggested-questions.service';
 import { BotPicker } from '../../../shared/bot-picker/bot-picker';
-import { BotTags } from '../../../shared/bot-tags/bot-tags';
 import { DropdownOption, DropdownSelect } from '../../../shared/dropdown-select/dropdown-select';
 import { Pagination } from '../../../shared/pagination/pagination';
 import { DisplayNamePipe, resolveDisplayName } from '../../../shared/pipes/display-name.pipe';
@@ -32,6 +30,14 @@ const MEDIA_EXTENSIONS = ['.mp4', '.mov', '.webm', '.jpg', '.jpeg', '.png', '.gi
 const LIST_PAGE_SIZE = 10;
 
 type LibrarySubTab = 'files' | 'images' | 'videos' | 'links' | 'questions';
+type AddType = 'file' | 'media' | 'link' | 'question';
+/** The list to show while adding each kind (media can be either, so it leaves the list alone). */
+const ADD_TYPE_LIST: Record<AddType, LibrarySubTab | null> = {
+  file: 'files',
+  media: null,
+  link: 'links',
+  question: 'questions',
+};
 
 interface DocUploadItem {
   localId: string;
@@ -105,7 +111,7 @@ const LINK_TYPE_OPTIONS: DropdownOption[] = [
 
 @Component({
   selector: 'app-knowledge-base',
-  imports: [FormsModule, Pagination, DropdownSelect, DisplayNamePipe, BotPicker, BotTags],
+  imports: [FormsModule, Pagination, DropdownSelect, DisplayNamePipe, BotPicker],
   templateUrl: './knowledge-base.html',
   styleUrl: './knowledge-base.scss',
 })
@@ -179,7 +185,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
     ),
   );
   readonly linkedMediaOptions = computed<DropdownOption[]>(() => [
-    { value: '', label: this.lang.translate('kb.none') },
+    { value: '', label: this.lang.translate('kb.noLinkedVideo') },
     ...this.linkableMediaItems().map((m) => ({
       value: m.id,
       label: resolveDisplayName(m),
@@ -235,9 +241,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
   readonly editQuestionError = signal<string | null>(null);
 
   readonly sqPage = signal(1);
-  private readonly filteredSuggestedQuestions = computed(() =>
-    this.suggestedQuestions().filter((q) => this.inBotFilter(q.bot_ids)),
-  );
+  readonly filteredSuggestedQuestions = this.suggestedQuestions;
   readonly sqTotalPages = computed(() =>
     Math.max(1, Math.ceil(this.filteredSuggestedQuestions().length / LIST_PAGE_SIZE)),
   );
@@ -246,66 +250,65 @@ export class KnowledgeBase implements OnInit, OnDestroy {
     return this.filteredSuggestedQuestions().slice(start, start + LIST_PAGE_SIZE);
   });
 
-  // ──────────── Bots (only shown once there is more than one bot) ────────────
+  // ──────────── Bots: a category decides its bots, everything in it follows ────────────
 
-  readonly allBots = signal<Bot[]>([]);
-  readonly showBots = computed(() => this.allBots().length > 1);
-  /** "Available in" for everything added from the Manage tab. */
-  readonly newBotIds = signal<string[]>([]);
-  /** Library filter: '' = all bots. */
-  readonly libraryBotFilter = signal('');
-  readonly botFilterOptions = computed<DropdownOption[]>(() => [
-    { value: '', label: this.lang.translate('bots.filterAll') },
-    ...this.allBots().map((b) => ({ value: b.id, label: b.name })),
+  readonly allBots = this.botsService.adminBots;
+  readonly showBots = this.botsService.showAdminSwitcher;
+  /** Categories in the bot chosen in the top bar (all of them for "All bots"). */
+  readonly visibleCategories = computed(() =>
+    this.categories().filter((c) => this.botsService.inAdminBot(c.bot_ids)),
+  );
+  readonly selectedCategoryBotIds = computed(() =>
+    effectiveBotIds(this.selectedCategory()?.bot_ids, this.allBots()),
+  );
+  readonly savingCategoryBots = signal(false);
+  readonly categoryBotsError = signal<string | null>(null);
+
+  /** Moves the category, and everything in it, to these bots. */
+  setCategoryBots(botIds: string[]): void {
+    const cat = this.selectedCategory();
+    if (!cat || !botIds.length || this.savingCategoryBots()) return;
+    this.savingCategoryBots.set(true);
+    this.categoryBotsError.set(null);
+    this.botsService.setCategoryBots('kb', cat.id, botIds).subscribe({
+      next: (res) => {
+        this.savingCategoryBots.set(false);
+        const updated = { ...cat, bot_ids: res.bot_ids };
+        this.categories.update((list) => list.map((c) => (c.id === cat.id ? updated : c)));
+        this.selectedCategory.set(updated);
+      },
+      error: (err: HttpErrorResponse) => {
+        this.savingCategoryBots.set(false);
+        const detail = err.error?.detail;
+        this.categoryBotsError.set(typeof detail === 'string' ? detail : this.lang.translate('bots.couldNotSave'));
+      },
+    });
+  }
+
+
+  // ──────────── One view: "Add content" panel above a filtered list ────────────
+
+  /** The "Add content" panel, and which kind of content it is adding. */
+  readonly addOpen = signal(false);
+  readonly addType = signal<AddType>('file');
+  readonly addTypes: { type: AddType; icon: string; labelKey: string }[] = [
+    { type: 'file', icon: 'description', labelKey: 'kb.addTypeFile' },
+    { type: 'media', icon: 'perm_media', labelKey: 'kb.addTypeMedia' },
+    { type: 'link', icon: 'link', labelKey: 'kb.addTypeLink' },
+    { type: 'question', icon: 'help', labelKey: 'kb.addTypeQuestion' },
+  ];
+  /** List filter chips (was the Library sub-tabs). */
+  readonly librarySubTab = signal<LibrarySubTab>('files');
+  readonly typeChips = computed<{ tab: LibrarySubTab; icon: string; labelKey: string; count: number }[]>(() => [
+    { tab: 'files', icon: 'description', labelKey: 'kb.files', count: this.libraryDocuments().length },
+    { tab: 'images', icon: 'image', labelKey: 'kb.images', count: this.libraryImages().length },
+    { tab: 'videos', icon: 'movie', labelKey: 'kb.videos', count: this.libraryVideos().length },
+    { tab: 'links', icon: 'link', labelKey: 'kb.links', count: this.libraryLinks().length },
+    { tab: 'questions', icon: 'help', labelKey: 'kb.questions', count: this.filteredSuggestedQuestions().length },
   ]);
 
-  private inBotFilter(botIds: string[] | undefined): boolean {
-    const filter = this.libraryBotFilter();
-    return !filter || effectiveBotIds(botIds, this.allBots()).includes(filter);
-  }
-
-  /** bot_ids for new content, or undefined while there is only the main bot. */
-  private botIdsForNewContent(): string[] | undefined {
-    return this.showBots() && this.newBotIds().length ? this.newBotIds() : undefined;
-  }
-
-  /** New content always goes to at least one bot: the last one can't be unticked. */
-  setNewBotIds(ids: string[]): void {
-    if (ids.length) this.newBotIds.set(ids);
-  }
-
-  setLibraryBotFilter(value: string): void {
-    this.libraryBotFilter.set(value);
-    this.filesPage.set(1);
-    this.sqPage.set(1);
-  }
-
-  /** A BotTags save: keep the shown lists in step without reloading. */
-  onBotsChanged(kind: BotContentKind, id: string, botIds: string[]): void {
-    if (kind === 'suggested_questions') {
-      this.suggestedQuestions.update((qs) => qs.map((q) => (q.id === id ? { ...q, bot_ids: botIds } : q)));
-      return;
-    }
-    this.content.update((c) =>
-      c && {
-        documents: kind === 'documents' ? c.documents.map((d) => (d.id === id ? { ...d, bot_ids: botIds } : d)) : c.documents,
-        media: kind === 'media' ? c.media.map((m) => (m.id === id ? { ...m, bot_ids: botIds } : m)) : c.media,
-      },
-    );
-  }
-
-
-  // ──────────── Manage / Library tabs ────────────
-
-  readonly activeTab = signal<'manage' | 'library'>('manage');
-  readonly librarySubTab = signal<LibrarySubTab>('files');
-
-  readonly libraryDocuments = computed(() =>
-    (this.content()?.documents ?? []).filter((d) => this.inBotFilter(d.bot_ids)),
-  );
-  private readonly filteredMedia = computed(() =>
-    (this.content()?.media ?? []).filter((m) => this.inBotFilter(m.bot_ids)),
-  );
+  readonly libraryDocuments = computed(() => this.content()?.documents ?? []);
+  private readonly filteredMedia = computed(() => this.content()?.media ?? []);
   readonly libraryImages = computed(() => this.filteredMedia().filter((m) => m.media_type === 'image'));
   readonly libraryVideos = computed(() => this.filteredMedia().filter((m) => m.media_type.startsWith('video')));
   readonly libraryLinks = computed(() => this.filteredMedia().filter((m) => m.media_type === 'link'));
@@ -382,26 +385,39 @@ export class KnowledgeBase implements OnInit, OnDestroy {
         this.ensureVideoPreview(item);
       }
     });
+    // Switching bot in the top bar closes a category that isn't in that bot.
+    effect(() => {
+      const visible = this.visibleCategories();
+      const selected = untracked(() => this.selectedCategory());
+      if (selected && !visible.some((c) => c.id === selected.id)) {
+        untracked(() => this.selectedCategory.set(null));
+      }
+    });
   }
 
   ngOnInit(): void {
     this.loadCategories();
-    this.botsService.list().subscribe({
-      next: (res) => {
-        this.allBots.set(res.bots);
-        const main = res.bots.find((b) => b.is_default);
-        if (main) this.newBotIds.set([main.id]);
-      },
-      error: () => this.allBots.set([]),
-    });
+    this.botsService.ensureAdminBots();
   }
 
   ngOnDestroy(): void {
     this.rawVideoObjectUrls.forEach((url) => URL.revokeObjectURL(url));
   }
 
-  setActiveTab(tab: 'manage' | 'library'): void {
-    this.activeTab.set(tab);
+  openAdd(): void {
+    this.addOpen.set(true);
+    this.setAddType(this.addType());
+  }
+
+  closeAdd(): void {
+    this.addOpen.set(false);
+  }
+
+  /** Picking a kind to add also shows that kind's list underneath. */
+  setAddType(type: AddType): void {
+    this.addType.set(type);
+    const tab = ADD_TYPE_LIST[type];
+    if (tab) this.librarySubTab.set(tab);
   }
 
   setLibrarySubTab(tab: LibrarySubTab): void {
@@ -460,7 +476,8 @@ export class KnowledgeBase implements OnInit, OnDestroy {
     this.newRowValues.set({});
     this.isAddingRow.set(false);
     this.addRowError.set(null);
-    this.activeTab.set('manage');
+    this.addOpen.set(false);
+    this.addType.set('file');
     this.librarySubTab.set('files');
     this.sqPage.set(1);
     this.filesPage.set(1);
@@ -478,7 +495,8 @@ export class KnowledgeBase implements OnInit, OnDestroy {
     this.isAddingCategory.set(true);
     this.addCategoryError.set(null);
 
-    this.categoriesService.create(name).subscribe({
+    // A new category starts in the bot the admin is working in (top bar).
+    this.categoriesService.create(name, this.showBots() ? this.botsService.newCategoryBotIds() : undefined).subscribe({
       next: (cat) => {
         this.categories.update((list) => [...list, cat]);
         this.newCategoryName.set('');
@@ -925,9 +943,10 @@ export class KnowledgeBase implements OnInit, OnDestroy {
 
     const displayName = this.mediaDisplayName().trim() || undefined;
 
-    this.mediaService.upload(file, desc, cat.id, displayName, this.botIdsForNewContent()).subscribe({
+    this.mediaService.upload(file, desc, cat.id, displayName).subscribe({
       next: () => {
         this.isUploadingMedia.set(false);
+        this.librarySubTab.set(file.type.startsWith('video') ? 'videos' : 'images');
         this.mediaFile.set(null);
         this.mediaDescription.set('');
         this.mediaDisplayName.set('');
@@ -958,7 +977,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
 
     const displayName = this.linkDisplayName().trim() || undefined;
 
-    this.mediaService.addLink(url, desc, cat.id, this.linkType(), displayName, this.botIdsForNewContent()).subscribe({
+    this.mediaService.addLink(url, desc, cat.id, this.linkType(), displayName).subscribe({
       next: () => {
         this.isAddingLink.set(false);
         this.linkUrl.set('');
@@ -1061,7 +1080,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
     this.isAddingQuestion.set(true);
     this.addQuestionError.set(null);
 
-    this.suggestedQuestionsService.create(cat.id, question, answer, this.botIdsForNewContent()).subscribe({
+    this.suggestedQuestionsService.create(cat.id, question, answer).subscribe({
       next: () => {
         this.isAddingQuestion.set(false);
         this.newQuestionText.set('');
@@ -1368,7 +1387,7 @@ export class KnowledgeBase implements OnInit, OnDestroy {
     const linkedMediaId = this.docLinkedMediaId() || undefined;
     const displayName = this.docDisplayName().trim() || undefined;
 
-    this.documentsService.upload(file, cat.id, linkedMediaId, displayName, this.botIdsForNewContent()).subscribe({
+    this.documentsService.upload(file, cat.id, linkedMediaId, displayName).subscribe({
       next: () => {
         this.docUploads.update((list) => list.filter((i) => i.localId !== localId));
         this.isDocUploading.set(false);

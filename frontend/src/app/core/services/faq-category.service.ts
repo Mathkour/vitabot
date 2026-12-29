@@ -12,11 +12,12 @@ export class FaqCategoryService {
     return this.http.get<FaqCategory[]>(`${environment.apiBaseUrl}/admin/faq-categories`);
   }
 
-  create(nameAr: string, nameEn: string, displayOrder: number | null): Observable<FaqCategory> {
+  create(nameAr: string, nameEn: string, displayOrder: number | null, botIds?: string[]): Observable<FaqCategory> {
     return this.http.post<FaqCategory>(`${environment.apiBaseUrl}/admin/faq-categories`, {
       name_ar: nameAr,
       name_en: nameEn,
       display_order: displayOrder,
+      bot_ids: botIds,
     });
   }
 

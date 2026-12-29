@@ -1,11 +1,10 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AnswerFeedbackItem, FeedbackStatus } from '../../../core/models/admin-overview.models';
 import { Category } from '../../../core/models/category.models';
-import { Bot } from '../../../core/models/bot.models';
 import { AdminOverviewService } from '../../../core/services/admin-overview.service';
 import { BotsService } from '../../../core/services/bots.service';
 import { CategoriesService } from '../../../core/services/categories.service';
@@ -37,14 +36,24 @@ export class AnswerFeedback implements OnInit, OnDestroy {
   private readonly confirmDialog = inject(ConfirmDialogService);
   readonly lang = inject(LanguageService);
 
-  /** Bot filter, shown only when there is more than one bot: '' = all bots. */
-  private readonly bots = signal<Bot[]>([]);
-  readonly showBots = computed(() => this.bots().length > 1);
-  readonly botFilter = signal('');
-  readonly botFilterOptions = computed<DropdownOption[]>(() => [
-    { value: '', label: this.lang.translate('bots.filterAll') },
-    ...this.bots().map((b) => ({ value: b.id, label: b.name })),
-  ]);
+  /** The bot chosen in the top bar ('' = all bots); the list reloads when it changes. */
+  private readonly botFilter = this.botsService.adminBotId;
+
+  constructor() {
+    let first = true;
+    effect(() => {
+      this.botFilter();
+      if (first) {
+        first = false;
+        return;
+      }
+      untracked(() => {
+        this.page.set(1);
+        this.closeEditor();
+        this.load();
+      });
+    });
+  }
 
   readonly tabs: { status: FeedbackStatus; icon: string }[] = [
     { status: 'open', icon: 'thumb_down' },
@@ -77,19 +86,12 @@ export class AnswerFeedback implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.categoriesService.list().subscribe({ next: (c) => this.categories.set(c), error: () => {} });
-    this.botsService.list().subscribe({ next: (res) => this.bots.set(res.bots), error: () => {} });
+    this.botsService.ensureAdminBots();
     this.load();
   }
 
   ngOnDestroy(): void {
     if (this.searchTimer) clearTimeout(this.searchTimer);
-  }
-
-  setBotFilter(value: string): void {
-    this.botFilter.set(value);
-    this.page.set(1);
-    this.closeEditor();
-    this.load();
   }
 
   setActiveTab(tab: FeedbackStatus): void {

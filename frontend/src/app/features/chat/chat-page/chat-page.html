@@ -8,21 +8,13 @@
     </div>
     <div class="chat__header-actions">
       @if (bots.showSwitcher()) {
-        <div class="chat__bots" role="tablist" [attr.aria-label]="lang.translate('bots.switcherLabel')">
-          @for (bot of bots.myBots(); track bot.id) {
-            <button
-              type="button"
-              role="tab"
-              class="chat__bot"
-              [class.chat__bot--active]="bots.selectedBot()?.id === bot.id"
-              [attr.aria-selected]="bots.selectedBot()?.id === bot.id"
-              [disabled]="isLoading()"
-              (click)="switchBot(bot.id)"
-            >
-              {{ bot.name }}
-            </button>
-          }
-        </div>
+        <app-bot-switcher
+          [bots]="bots.myBots()"
+          [selectedId]="bots.selectedBot()?.id"
+          [label]="lang.translate('bots.switcherLabel')"
+          [disabled]="isLoading()"
+          (select)="switchBot($event)"
+        />
       }
       @if (!showEmptyState()) {
         <button

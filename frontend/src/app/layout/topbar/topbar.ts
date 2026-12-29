@@ -1,6 +1,10 @@
 import { Component, OnDestroy, OnInit, computed, inject, input, output, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
+import { filter, map } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
+import { BotsService } from '../../core/services/bots.service';
+import { DropdownSelect } from '../../shared/dropdown-select/dropdown-select';
 import { LanguageService } from '../../core/services/language.service';
 import { OdooAccessService } from '../../core/services/odoo-access.service';
 import { UnseenSupportTicket } from '../../core/models/support-ticket.models';
@@ -15,7 +19,7 @@ const UNSEEN_TICKETS_POLL_MS = 45000;
 
 @Component({
   selector: 'app-topbar',
-  imports: [RouterLink],
+  imports: [RouterLink, DropdownSelect],
   templateUrl: './topbar.html',
   styleUrl: './topbar.scss',
 })
@@ -33,7 +37,23 @@ export class Topbar implements OnInit, OnDestroy {
   private readonly odooAccess = inject(OdooAccessService);
   private readonly unansweredQuestions = inject(UnansweredQuestionsService);
   private readonly router = inject(Router);
+  readonly bots = inject(BotsService);
   private unseenTicketsPollTimer: ReturnType<typeof setInterval> | null = null;
+
+  private readonly url = toSignal(
+    this.router.events.pipe(
+      filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+      map((e) => e.urlAfterRedirects),
+    ),
+    { initialValue: this.router.url },
+  );
+  /**
+   * The bot every admin page works in (Knowledge Base, FAQ, reports). Not on
+   * the chat page, which has its own switcher for the bot being tested.
+   */
+  readonly showAdminBotSwitcher = computed(
+    () => this.auth.isAdmin() && this.bots.showAdminSwitcher() && !this.url().startsWith('/chat'),
+  );
 
   readonly isProfileMenuOpen = signal(false);
 
@@ -151,6 +171,7 @@ export class Topbar implements OnInit, OnDestroy {
     if (this.tenantTheme.tenantName() === VITA_CARE_TENANT_NAME && !this.auth.isCompanyAdmin()) {
       this.odooAccess.refresh();
     }
+    if (this.auth.isAdmin()) this.bots.ensureAdminBots();
     if (!this.showSupportBell()) return;
     this.pollUnseenTickets();
     this.unseenTicketsPollTimer = setInterval(() => this.pollUnseenTickets(), UNSEEN_TICKETS_POLL_MS);

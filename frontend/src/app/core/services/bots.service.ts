@@ -7,6 +7,7 @@ import { Bot, BotContentKind, BotInput, BotListResponse, ChatBot, MyBotsResponse
 import { LanguageService } from './language.service';
 
 const SELECTED_BOT_KEY = 'vitabot_selected_bot';
+const ADMIN_BOT_KEY = 'vitabot_admin_bot';
 
 /**
  * Several bots per tenant (e.g. Customer, CX Team, Business Team), each with
@@ -65,18 +66,77 @@ export class BotsService {
     return text?.trim() || null;
   }
 
-  // ── Admin ──
+  // ── Admin: one bot choice shared by every admin page ──
+
+  /** The tenant's bots, for admin pages. Kept fresh by every list() call. */
+  readonly adminBots = signal<Bot[]>([]);
+  private adminBotsRequested = false;
+  private readonly storedAdminBotId = signal<string>(this.readStored(ADMIN_BOT_KEY) ?? '');
+
+  /** The top bar's switcher only appears when there is more than one bot. */
+  readonly showAdminSwitcher = computed(() => this.adminBots().length > 1);
+
+  /** The bot every admin page is showing: '' = all bots (also while there's only one). */
+  readonly adminBotId = computed(() => {
+    const id = this.storedAdminBotId();
+    return this.showAdminSwitcher() && this.adminBots().some((b) => b.id === id) ? id : '';
+  });
+
+  readonly adminBotOptions = computed(() => [
+    { value: '', label: this.lang.translate('bots.filterAll') },
+    ...this.adminBots().map((b) => ({ value: b.id, label: b.name })),
+  ]);
+
+  /** Loads the admin bot list once; pages call this on init. */
+  ensureAdminBots(): void {
+    if (this.adminBotsRequested) return;
+    this.adminBotsRequested = true;
+    this.list().subscribe({ error: () => (this.adminBotsRequested = false) });
+  }
+
+  setAdminBot(botId: string): void {
+    this.storedAdminBotId.set(botId);
+    this.writeStored(ADMIN_BOT_KEY, botId);
+  }
+
+  /** Whether something with these bots shows under the admin's current bot. */
+  inAdminBot(botIds: string[] | null | undefined): boolean {
+    const id = this.adminBotId();
+    return !id || effectiveBotIds(botIds, this.adminBots()).includes(id);
+  }
+
+  /** Bots for a new category: the bot the admin is working in, else the main bot. */
+  newCategoryBotIds(): string[] {
+    const id = this.adminBotId();
+    if (id) return [id];
+    const main = this.adminBots().find((b) => b.is_default);
+    return main ? [main.id] : [];
+  }
 
   list(): Observable<BotListResponse> {
-    return this.http.get<BotListResponse>(`${environment.apiBaseUrl}/admin/bots`);
+    return this.http
+      .get<BotListResponse>(`${environment.apiBaseUrl}/admin/bots`)
+      .pipe(tap((res) => this.adminBots.set(res.bots)));
+  }
+
+  /** A category's bots; everything in it follows (Knowledge Base or FAQ category). */
+  setCategoryBots(kind: 'kb' | 'faq', categoryId: string, botIds: string[]): Observable<{ bot_ids: string[] }> {
+    return this.http.put<{ bot_ids: string[] }>(
+      `${environment.apiBaseUrl}/admin/categories/${kind}/${categoryId}/bots`,
+      { bot_ids: botIds },
+    );
   }
 
   create(input: BotInput): Observable<Bot> {
-    return this.http.post<Bot>(`${environment.apiBaseUrl}/admin/bots`, input);
+    return this.http
+      .post<Bot>(`${environment.apiBaseUrl}/admin/bots`, input)
+      .pipe(tap((bot) => this.adminBots.update((list) => [...list, bot])));
   }
 
   update(id: string, input: BotInput): Observable<Bot> {
-    return this.http.patch<Bot>(`${environment.apiBaseUrl}/admin/bots/${id}`, input);
+    return this.http
+      .patch<Bot>(`${environment.apiBaseUrl}/admin/bots/${id}`, input)
+      .pipe(tap((bot) => this.adminBots.update((list) => list.map((b) => (b.id === bot.id ? bot : b)))));
   }
 
   setUserBots(userId: string, botIds: string[]): Observable<{ bot_ids: string[] }> {
@@ -101,10 +161,22 @@ export class BotsService {
   }
 
   private readStoredId(): string | null {
+    return this.readStored(SELECTED_BOT_KEY);
+  }
+
+  private readStored(key: string): string | null {
     try {
-      return localStorage.getItem(SELECTED_BOT_KEY);
+      return localStorage.getItem(key);
     } catch {
       return null;
+    }
+  }
+
+  private writeStored(key: string, value: string): void {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Storage blocked: the choice just isn't remembered.
     }
   }
 }

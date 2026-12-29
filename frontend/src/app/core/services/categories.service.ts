@@ -19,8 +19,8 @@ export class CategoriesService {
     });
   }
 
-  create(name: string): Observable<Category> {
-    return this.http.post<Category>(`${environment.apiBaseUrl}/categories`, { name });
+  create(name: string, botIds?: string[]): Observable<Category> {
+    return this.http.post<Category>(`${environment.apiBaseUrl}/categories`, { name, bot_ids: botIds });
   }
 
   getContent(categoryId: string): Observable<CategoryContent> {

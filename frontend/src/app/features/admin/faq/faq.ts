@@ -1,7 +1,8 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Bot, BotContentKind } from '../../../core/models/bot.models';
+import { BotContentKind } from '../../../core/models/bot.models';
 import { ErrorSolutionItem } from '../../../core/models/error-solution.models';
 import { FaqCategory, FaqItem } from '../../../core/models/faq.models';
 import { BotsService, effectiveBotIds } from '../../../core/services/bots.service';
@@ -13,7 +14,6 @@ import { LanguageService } from '../../../core/services/language.service';
 import { TenantThemeService } from '../../../core/services/tenant-theme.service';
 import { BotPicker } from '../../../shared/bot-picker/bot-picker';
 import { BotTags } from '../../../shared/bot-tags/bot-tags';
-import { DropdownOption, DropdownSelect } from '../../../shared/dropdown-select/dropdown-select';
 import { Pagination } from '../../../shared/pagination/pagination';
 
 const PAGE_SIZE = 10;
@@ -23,7 +23,7 @@ type FaqAdminTab = 'faq' | 'categories' | 'errorSolutions';
 
 @Component({
   selector: 'app-faq',
-  imports: [FormsModule, Pagination, BotPicker, BotTags, DropdownSelect],
+  imports: [FormsModule, NgTemplateOutlet, Pagination, BotPicker, BotTags],
   templateUrl: './faq.html',
   styleUrl: './faq.scss',
 })
@@ -61,37 +61,58 @@ export class Faq implements OnInit {
     return this.filteredItems().slice(start, start + PAGE_SIZE);
   });
 
-  // ── Bots (only shown once there is more than one bot) ──
+  // ── Bots: a category decides its bots; only uncategorized entries pick their own ──
 
-  readonly allBots = signal<Bot[]>([]);
-  readonly showBots = computed(() => this.allBots().length > 1);
-  /** "Available in" for new entries and Excel imports. */
-  readonly newBotIds = signal<string[]>([]);
-  /** List filter: '' = all bots. */
-  readonly botFilter = signal('');
-  readonly botFilterOptions = computed<DropdownOption[]>(() => [
-    { value: '', label: this.lang.translate('bots.filterAll') },
-    ...this.allBots().map((b) => ({ value: b.id, label: b.name })),
-  ]);
+  readonly allBots = this.botsService.adminBots;
+  readonly showBots = this.botsService.showAdminSwitcher;
+  /** "Available in" for a new uncategorized entry or an Excel import; null = the bot in the top bar. */
+  private readonly pickedBotIds = signal<string[] | null>(null);
+  readonly newBotIds = computed(() => this.pickedBotIds() ?? this.botsService.newCategoryBotIds());
 
+  /** Shows under the bot chosen in the top bar (all for "All bots"). */
   private inBotFilter(botIds: string[] | undefined): boolean {
-    const filter = this.botFilter();
-    return !filter || effectiveBotIds(botIds, this.allBots()).includes(filter);
+    return this.botsService.inAdminBot(botIds);
   }
 
-  private botIdsForNewContent(): string[] | undefined {
-    return this.showBots() && this.newBotIds().length ? this.newBotIds() : undefined;
+  /** Bots for a new entry: an entry in a category follows the category instead. */
+  private botIdsForNewContent(categoryId: string | null = null): string[] | undefined {
+    return this.showBots() && !categoryId && this.newBotIds().length ? this.newBotIds() : undefined;
   }
 
   /** New entries always go to at least one bot: the last one can't be unticked. */
   setNewBotIds(ids: string[]): void {
-    if (ids.length) this.newBotIds.set(ids);
+    if (ids.length) this.pickedBotIds.set(ids);
   }
 
-  setBotFilter(value: string): void {
-    this.botFilter.set(value);
-    this.page.set(1);
-    this.esPage.set(1);
+  /** Categories in the top bar's bot: the Categories tab and the add forms' category lists. */
+  readonly visibleCategories = computed(() =>
+    this.categories().filter((c) => this.inBotFilter(c.bot_ids)),
+  );
+  readonly savingCategoryBotsId = signal<string | null>(null);
+
+  categoryBotIds(category: FaqCategory): string[] {
+    return effectiveBotIds(category.bot_ids, this.allBots());
+  }
+
+  /** Moves the category, and every FAQ and error solution in it, to these bots. */
+  setCategoryBots(category: FaqCategory, botIds: string[]): void {
+    if (!botIds.length || this.savingCategoryBotsId()) return;
+    this.savingCategoryBotsId.set(category.id);
+    this.editCategoryError.set(null);
+    this.botsService.setCategoryBots('faq', category.id, botIds).subscribe({
+      next: (res) => {
+        this.savingCategoryBotsId.set(null);
+        this.categories.update((list) => list.map((c) => (c.id === category.id ? { ...c, bot_ids: res.bot_ids } : c)));
+        // Its entries moved too: reload so the lists and their bot tags match.
+        this.load();
+        if (this.showErrorSolutionsTab()) this.esLoad();
+      },
+      error: (err: HttpErrorResponse) => {
+        this.savingCategoryBotsId.set(null);
+        const detail = err.error?.detail;
+        this.editCategoryError.set(typeof detail === 'string' ? detail : this.lang.translate('bots.couldNotSave'));
+      },
+    });
   }
 
   onBotsChanged(kind: BotContentKind, id: string, botIds: string[]): void {
@@ -187,17 +208,21 @@ export class Faq implements OnInit {
   readonly esImportError = signal<string | null>(null);
   readonly esImportResultMessage = signal<string | null>(null);
 
+  constructor() {
+    // Switching bot in the top bar starts both lists from page 1.
+    effect(() => {
+      this.botsService.adminBotId();
+      untracked(() => {
+        this.page.set(1);
+        this.esPage.set(1);
+      });
+    });
+  }
+
   ngOnInit(): void {
     this.load();
     this.loadCategories();
-    this.botsService.list().subscribe({
-      next: (res) => {
-        this.allBots.set(res.bots);
-        const main = res.bots.find((b) => b.is_default);
-        if (main) this.newBotIds.set([main.id]);
-      },
-      error: () => this.allBots.set([]),
-    });
+    this.botsService.ensureAdminBots();
     if (this.showErrorSolutionsTab()) {
       this.esLoad();
     }
@@ -205,6 +230,14 @@ export class Faq implements OnInit {
 
   setActiveTab(tab: FaqAdminTab): void {
     this.activeTab.set(tab);
+    this.addPanel.set(null);
+  }
+
+  /** Add forms stay folded away until asked for, so the list comes first. */
+  readonly addPanel = signal<'faq' | 'errorSolution' | 'import' | null>(null);
+
+  toggleAddPanel(panel: 'faq' | 'errorSolution' | 'import'): void {
+    this.addPanel.update((current) => (current === panel ? null : panel));
   }
 
   /** Display name for a FAQ's category dropdown/badge — current UI language,
@@ -237,7 +270,7 @@ export class Faq implements OnInit {
     this.isAdding.set(true);
     this.addError.set(null);
 
-    this.faqService.create(question, answer, this.newCategoryId() || null, questionAr, answerAr, this.botIdsForNewContent()).subscribe({
+    this.faqService.create(question, answer, this.newCategoryId() || null, questionAr, answerAr, this.botIdsForNewContent(this.newCategoryId() || null)).subscribe({
       next: () => {
         this.isAdding.set(false);
         this.newQuestion.set('');
@@ -245,6 +278,7 @@ export class Faq implements OnInit {
         this.newQuestionAr.set('');
         this.newAnswerAr.set('');
         this.newCategoryId.set('');
+        this.addPanel.set(null);
         this.load();
       },
       error: (err: HttpErrorResponse) => {
@@ -359,12 +393,13 @@ export class Faq implements OnInit {
     this.esIsAdding.set(true);
     this.esAddError.set(null);
 
-    this.errorSolutionsService.create(errorText, solutionText, this.esNewCategoryId() || null, this.botIdsForNewContent()).subscribe({
+    this.errorSolutionsService.create(errorText, solutionText, this.esNewCategoryId() || null, this.botIdsForNewContent(this.esNewCategoryId() || null)).subscribe({
       next: () => {
         this.esIsAdding.set(false);
         this.esNewErrorText.set('');
         this.esNewSolutionText.set('');
         this.esNewCategoryId.set('');
+        this.addPanel.set(null);
         this.esLoad();
       },
       error: (err: HttpErrorResponse) => {
@@ -547,7 +582,8 @@ export class Faq implements OnInit {
     this.isAddingCategory.set(true);
     this.addCategoryError.set(null);
 
-    this.faqCategoryService.create(nameAr, nameEn, null).subscribe({
+    // A new category starts in the bot the admin is working in (top bar).
+    this.faqCategoryService.create(nameAr, nameEn, null, this.showBots() ? this.botsService.newCategoryBotIds() : undefined).subscribe({
       next: () => {
         this.isAddingCategory.set(false);
         this.newCategoryNameAr.set('');
@@ -610,7 +646,8 @@ export class Faq implements OnInit {
    * its neighbor — simplest reordering UI given no drag-and-drop library is
    * used anywhere else in this codebase. */
   moveCategory(category: FaqCategory, direction: -1 | 1): void {
-    const ordered = [...this.categories()].sort((a, b) => a.display_order - b.display_order);
+    // Swap with the neighbour the admin can see (the top bar's bot hides others).
+    const ordered = [...this.visibleCategories()].sort((a, b) => a.display_order - b.display_order);
     const index = ordered.findIndex((c) => c.id === category.id);
     const neighborIndex = index + direction;
     if (index === -1 || neighborIndex < 0 || neighborIndex >= ordered.length) return;
