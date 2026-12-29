@@ -47,6 +47,7 @@ async def list_feedback(
     search: str | None = Query(None, max_length=200),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    bot_id: str | None = Query(None),
     tenant_id: str = Depends(require_admin),
 ):
     if status not in STATUSES:
@@ -62,10 +63,11 @@ async def list_feedback(
           AND ($2::text IS NULL OR m.content ILIKE $2 OR r.feedback ILIKE $2
                OR u.username ILIKE $2 OR u.email ILIKE $2 OR c.name ILIKE $2
                OR {_QUESTION_SQL} ILIKE $2)
+          AND ($3::uuid IS NULL OR cv.bot_id = $3)
     """
     try:
         async with db.tenant_connection(tenant_id) as conn:
-            total = await conn.fetchval(f"SELECT count(*) {base}", tenant_id, pattern)
+            total = await conn.fetchval(f"SELECT count(*) {base}", tenant_id, pattern, bot_id)
             rows = await conn.fetch(
                 f"""
                 SELECT r.id, r.feedback, r.created_at, r.review_status, r.reviewed_at,
@@ -79,15 +81,17 @@ async def list_feedback(
                         WHERE q.tenant_id = r.tenant_id AND q.message_id = m.id LIMIT 1) AS question_id
                 {base}
                 ORDER BY r.created_at DESC
-                LIMIT $3 OFFSET $4
+                LIMIT $4 OFFSET $5
                 """,
-                tenant_id, pattern, page_size, (page - 1) * page_size,
+                tenant_id, pattern, bot_id, page_size, (page - 1) * page_size,
             )
             counts = {s: 0 for s in STATUSES}
             for r in await conn.fetch(
-                "SELECT COALESCE(review_status, 'open') AS s, count(*) AS n FROM ratings "
-                "WHERE tenant_id = $1 AND score = -1 GROUP BY 1",
-                tenant_id,
+                "SELECT COALESCE(r.review_status, 'open') AS s, count(*) AS n FROM ratings r "
+                "LEFT JOIN messages m ON m.id = r.message_id AND m.tenant_id = r.tenant_id "
+                "LEFT JOIN conversations cv ON cv.id = m.conversation_id "
+                "WHERE r.tenant_id = $1 AND r.score = -1 AND ($2::uuid IS NULL OR cv.bot_id = $2) GROUP BY 1",
+                tenant_id, bot_id,
             ):
                 counts[r["s"]] = r["n"]
     except (asyncpg.UndefinedColumnError, asyncpg.UndefinedTableError) as e:

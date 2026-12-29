@@ -99,19 +99,24 @@ async def weak_answers(
 @router.get("/satisfaction")
 async def satisfaction(
     days: int = Query(7, ge=1, le=90),
+    bot_id: str | None = Query(None),
     tenant_id: str = Depends(require_admin),
 ):
+    # bot_id: only ratings of answers given in that bot's chats.
     async with db.tenant_connection(tenant_id) as conn:
         row = await conn.fetchrow(
             """
             SELECT
-                count(*) FILTER (WHERE score = 1) AS thumbs_up,
-                count(*) FILTER (WHERE score = -1) AS thumbs_down
-            FROM ratings
-            WHERE tenant_id = $1
-              AND created_at >= now() - ($2 * interval '1 day')
+                count(*) FILTER (WHERE r.score = 1) AS thumbs_up,
+                count(*) FILTER (WHERE r.score = -1) AS thumbs_down
+            FROM ratings r
+            LEFT JOIN messages m ON m.id = r.message_id AND m.tenant_id = r.tenant_id
+            LEFT JOIN conversations cv ON cv.id = m.conversation_id
+            WHERE r.tenant_id = $1
+              AND r.created_at >= now() - ($2 * interval '1 day')
+              AND ($3::uuid IS NULL OR cv.bot_id = $3)
             """,
-            tenant_id, days,
+            tenant_id, days, bot_id,
         )
     total = row["thumbs_up"] + row["thumbs_down"]
     rate = round(100 * row["thumbs_up"] / total, 1) if total else None

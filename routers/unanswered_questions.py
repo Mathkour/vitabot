@@ -99,6 +99,7 @@ async def list_unanswered_questions(
     search: str | None = Query(None, max_length=200),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    bot_id: str | None = Query(None),
     tenant_id: str = Depends(require_admin),
 ):
     if status not in STATUSES:
@@ -115,8 +116,9 @@ async def list_unanswered_questions(
                 WHERE q.tenant_id = $1 AND q.status = $2
                   AND ($3::text IS NULL OR q.question ILIKE $3 OR u.username ILIKE $3
                        OR u.email ILIKE $3 OR c.name ILIKE $3)
+                  AND ($4::uuid IS NULL OR COALESCE(q.bot_id, (SELECT b.id FROM bots b WHERE b.tenant_id = $1 AND b.is_default)) = $4)
             """
-            total = await conn.fetchval(f"SELECT count(*) {base}", tenant_id, status, pattern)
+            total = await conn.fetchval(f"SELECT count(*) {base}", tenant_id, status, pattern, bot_id)
             rows = await conn.fetch(
                 f"""
                 SELECT q.id, q.question, q.status, q.created_at, q.user_id, q.category_id,
@@ -128,14 +130,16 @@ async def list_unanswered_questions(
                           AND lower(btrim(o.question)) = lower(btrim(q.question))) AS times_asked
                 {base}
                 ORDER BY q.created_at DESC
-                LIMIT $4 OFFSET $5
+                LIMIT $5 OFFSET $6
                 """,
-                tenant_id, status, pattern, page_size, (page - 1) * page_size,
+                tenant_id, status, pattern, bot_id, page_size, (page - 1) * page_size,
             )
             counts = {s: 0 for s in STATUSES}
             for r in await conn.fetch(
-                "SELECT status, count(*) AS n FROM unanswered_questions WHERE tenant_id = $1 GROUP BY status",
-                tenant_id,
+                "SELECT status, count(*) AS n FROM unanswered_questions q WHERE tenant_id = $1 AND "
+                "($2::uuid IS NULL OR COALESCE(q.bot_id, (SELECT b.id FROM bots b WHERE b.tenant_id = $1 AND b.is_default)) = $2) "
+                "GROUP BY status",
+                tenant_id, bot_id,
             ):
                 counts[r["status"]] = r["n"]
     except asyncpg.UndefinedTableError as e:
