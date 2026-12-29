@@ -54,7 +54,7 @@ export class Faq implements OnInit {
   );
 
   readonly page = signal(1);
-  private readonly filteredItems = computed(() => this.items().filter((i) => this.inBotFilter(i.bot_ids)));
+  readonly filteredItems = computed(() => this.items().filter((i) => this.inBotFilter(i.bot_ids)));
   readonly totalPages = computed(() => Math.max(1, Math.ceil(this.filteredItems().length / PAGE_SIZE)));
   readonly pagedItems = computed(() => {
     const start = (this.page() - 1) * PAGE_SIZE;
@@ -174,7 +174,7 @@ export class Faq implements OnInit {
   readonly esLoadError = signal<string | null>(null);
 
   readonly esPage = signal(1);
-  private readonly esFilteredItems = computed(() => this.esItems().filter((i) => this.inBotFilter(i.bot_ids)));
+  readonly esFilteredItems = computed(() => this.esItems().filter((i) => this.inBotFilter(i.bot_ids)));
   readonly esTotalPages = computed(() => Math.max(1, Math.ceil(this.esFilteredItems().length / PAGE_SIZE)));
   readonly esPagedItems = computed(() => {
     const start = (this.esPage() - 1) * PAGE_SIZE;

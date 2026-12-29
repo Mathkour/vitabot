@@ -162,7 +162,7 @@
           <span class="faq-admin__spinner"></span>
           {{ lang.translate('common.loading') }}
         </div>
-      } @else if (items().length === 0) {
+      } @else if (filteredItems().length === 0) {
         <p class="faq-admin__empty">{{ lang.translate('faqAdmin.noFaqs') }}</p>
       } @else {
         <ul class="faq-admin__list">
@@ -579,7 +579,7 @@
           <span class="faq-admin__spinner"></span>
           {{ lang.translate('common.loading') }}
         </div>
-      } @else if (esItems().length === 0) {
+      } @else if (esFilteredItems().length === 0) {
         <p class="faq-admin__empty">{{ lang.translate('errorSolutionsAdmin.noItems') }}</p>
       } @else {
         <ul class="faq-admin__list">
