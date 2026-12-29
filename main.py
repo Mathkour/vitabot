@@ -23,6 +23,7 @@ from services.chunking import chunck_text
 from services.embeddings import get_embedding
 from services.llm import generate_answer , translate_text , generate_admin_answer,generate_no_info_response,translate_to_english,select_relevant_slides,translate_verbatim,select_matching_video
 from services.search import search_chunk , search_media
+from services.bots import resolve_chat_bot, default_bot, in_bot_sql
 from services.company_slug import normalize_company_slug, slug_to_display_name
 from fastapi.middleware.cors import CORSMiddleware
 import os
@@ -1571,6 +1572,8 @@ class AskRequest(BaseModel):
     question: str
     conversation_id: str | None = None
     category_id: str | None = None
+    # New chats only; a continued conversation stays in its own bot.
+    bot_id: str | None = None
 
 
 MEDIA_ATTACH_MAX_DISTANCE = 0.70
@@ -1832,15 +1835,13 @@ async def ask(
     async with db.tenant_connection(tenant_id) as conn:
         conversation_id = body.conversation_id
         if not conversation_id or conversation_id == "string":
-            bot = await conn.fetchrow("SELECT id FROM bots WHERE tenant_id = $1 LIMIT 1", tenant_id)
-            if bot is None:
-                raise HTTPException(status_code=400, detail="No bot found for this tenant")
+            bot = await resolve_chat_bot(conn, tenant_id, user_id, body.bot_id)
             # A newly created conversation is always linked to the caller's own
             # user_id + tenant_id (both taken from the token/session, never
             # from the request body).
             convo = await conn.fetchrow(
                 "INSERT INTO conversations (tenant_id, bot_id, user_id) VALUES ($1, $2, $3) RETURNING id",
-                tenant_id, bot["id"], user_id,
+                tenant_id, bot.id, user_id,
             )
             conversation_id = str(convo["id"])
         else:
@@ -1858,13 +1859,16 @@ async def ask(
                 conversation_uuid = str(uuid_lib.UUID(str(conversation_id)))
             except (ValueError, TypeError, AttributeError):
                 raise HTTPException(status_code=404, detail="Conversation not found")
-            owned_conversation_id = await conn.fetchval(
-                "SELECT id FROM conversations WHERE id = $1 AND tenant_id = $2 AND user_id = $3",
+            owned_conversation = await conn.fetchrow(
+                "SELECT id, bot_id FROM conversations WHERE id = $1 AND tenant_id = $2 AND user_id = $3",
                 conversation_uuid, tenant_id, user_id,
             )
-            if owned_conversation_id is None:
+            if owned_conversation is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
-            conversation_id = str(owned_conversation_id)
+            conversation_id = str(owned_conversation["id"])
+            # A conversation stays in the bot it started in; a user who has
+            # since lost access to that bot gets a 403 here.
+            bot = await resolve_chat_bot(conn, tenant_id, user_id, str(owned_conversation["bot_id"]))
 
         # Fetched BEFORE inserting the current question below — this used to
         # run after, which meant the just-inserted current user message was
@@ -1910,7 +1914,7 @@ async def ask(
         seen_content=set()
         results=[]
         for emb in embeddings_to_search:
-            chuncks=await search_chunk(conn,emb,tenant_id,body.category_id,limit=5)
+            chuncks=await search_chunk(conn,emb,tenant_id,body.category_id,limit=5,bot=bot)
             for c in chuncks:
                 if c["content"] not in seen_content:
                     results.append(c)
@@ -1983,14 +1987,14 @@ async def ask(
         if body.category_id:
             media_rows = await conn.fetch(
                 "SELECT id, filename, display_name, display_name_ar, media_type, description, description_ar, url, category_id "
-                "FROM media WHERE tenant_id = $1 AND category_id = $2",
-                tenant_id, body.category_id,
+                "FROM media WHERE tenant_id = $1 AND category_id = $2 AND " + in_bot_sql("bot_ids", 3, 4),
+                tenant_id, body.category_id, bot.id, bot.is_default,
             )
         else:
             media_rows = await conn.fetch(
                 "SELECT id, filename, display_name, display_name_ar, media_type, description, description_ar, url, category_id "
-                "FROM media WHERE tenant_id = $1",
-                tenant_id,
+                "FROM media WHERE tenant_id = $1 AND " + in_bot_sql("bot_ids", 2, 3),
+                tenant_id, bot.id, bot.is_default,
             )
 
         try:
@@ -2088,6 +2092,7 @@ async def ask(
             # Lands in the admin's Unanswered Questions page; never raises.
             await record_unanswered_question(
                 conn, tenant_id, user_id, conversation_id, message_id, body.question, body.category_id,
+                bot_id=bot.id,
             )
 
     response= {
@@ -3509,7 +3514,10 @@ async def odoo_ask(
             user_id, tenant_id,
         )
         question_embedding = await get_embedding(body.question)
-        kb_chunks = await search_chunk(conn, question_embedding, tenant_id, None, limit=3)
+        # Ask Odoo is customer-facing: only the default bot's content.
+        kb_chunks = await search_chunk(
+            conn, question_embedding, tenant_id, None, limit=3, bot=await default_bot(conn, tenant_id),
+        )
 
     current_user_email = current_user["email"] if current_user else None
     current_username = current_user["username"] if current_user else None

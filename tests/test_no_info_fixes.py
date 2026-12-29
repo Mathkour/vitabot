@@ -58,8 +58,8 @@ class FakeConn:
         self.media = []
 
     async def fetchrow(self, sql, *args):
-        if sql.startswith("SELECT id FROM bots"):
-            return {"id": "bot-1"}
+        if sql.startswith("SELECT id, is_default, name, persona_prompt FROM bots"):
+            return {"id": "bot-1", "is_default": True, "name": "Assistant", "persona_prompt": None}
         if sql.startswith("INSERT INTO conversations"):
             return {"id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"}
         if sql.startswith("INSERT INTO messages") and "'assistant'" in sql:

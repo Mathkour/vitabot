@@ -1,3 +1,6 @@
+from services.bots import Bot, in_bot_sql
+
+
 async def search_chunk(
     conn,
     query_embedding,
@@ -5,6 +8,8 @@ async def search_chunk(
     category_id=None,
     limit: int = 3,
     threshold: float = 0.85,
+    *,
+    bot: Bot,
 ) -> list[dict]:
     embedding_str = "[" + ",".join(str(x) for x in query_embedding) + "]"
 
@@ -18,10 +23,11 @@ async def search_chunk(
           -- is found whichever category the user asks in. (Uploaded
           -- documents always have a category, so this only affects those.)
           AND ($3::uuid IS NULL OR category_id = $3 OR category_id IS NULL)
+          AND {in_bot}
         ORDER BY embedding <=> $1
         LIMIT $4
-        """,
-        embedding_str, tenant_id, category_id, limit,
+        """.format(in_bot=in_bot_sql("bot_ids", 5, 6)),
+        embedding_str, tenant_id, category_id, limit, bot.id, bot.is_default,
     )
 
     return [dict(r) for r in rows if r["distance"] < threshold]
@@ -32,6 +38,8 @@ async def search_media(
     tenant_id,
     category_id=None,
     threshold: float = 0.20,
+    *,
+    bot: Bot,
 ):
     embedding_str = "[" + ",".join(str(x) for x in query_embedding) + "]"
 
@@ -42,10 +50,11 @@ async def search_media(
         FROM media
         WHERE tenant_id = $2
           AND ($3::uuid IS NULL OR category_id = $3)
+          AND {in_bot}
         ORDER BY embedding <=> $1
         LIMIT 1
-        """,
-        embedding_str, tenant_id, category_id,
+        """.format(in_bot=in_bot_sql("bot_ids", 4, 5)),
+        embedding_str, tenant_id, category_id, bot.id, bot.is_default,
     )
 
     if row and row["distance"] < threshold:

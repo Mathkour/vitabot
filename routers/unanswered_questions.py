@@ -46,6 +46,7 @@ MIGRATION_MISSING = "Unanswered questions aren't set up yet: run migrations/2026
 async def record_unanswered_question(
     conn, tenant_id: str, user_id: str | None, conversation_id: str | None,
     message_id: str | None, question: str, category_id: str | None,
+    bot_id: str | None = None,
 ) -> None:
     """Called by /ask whenever it fell back to "I don't know". Never raises:
     a failure here (including the table not existing yet) must not cost the
@@ -55,10 +56,10 @@ async def record_unanswered_question(
         async with conn.transaction():
             await conn.execute(
                 """
-                INSERT INTO unanswered_questions (tenant_id, user_id, conversation_id, message_id, question, category_id)
-                VALUES ($1, $2, $3, $4, $5, $6)
+                INSERT INTO unanswered_questions (tenant_id, user_id, conversation_id, message_id, question, category_id, bot_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
                 """,
-                tenant_id, user_id, conversation_id, message_id, question, category_id,
+                tenant_id, user_id, conversation_id, message_id, question, category_id, bot_id,
             )
     except asyncpg.UndefinedTableError:
         logger.warning("unanswered_questions table missing; run migrations/2026-11-10_unanswered_questions.sql")

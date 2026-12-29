@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import core.auth
 import db
 import main
+from services.bots import Bot
 from core.auth import get_current_tenant, get_current_user_id
 
 VITA_CARE = "11111111-1111-1111-1111-111111111111"
@@ -76,6 +77,11 @@ def env(monkeypatch):
     main._odoo_user_check_cache.clear()
     monkeypatch.setattr(main, "get_embedding", fake_embedding)
     monkeypatch.setattr(main, "search_chunk", fake_search_chunk)
+
+    async def fake_default_bot(_conn, _tenant):
+        return Bot(id="bot-1", is_default=True)
+
+    monkeypatch.setattr(main, "default_bot", fake_default_bot)
     monkeypatch.setattr(main, "odoo_agent_ask", fake_agent)
     monkeypatch.setattr(main, "get_sales_summary", lambda client=None: {"client": client is not None})
     monkeypatch.setattr(main, "get_top_products", lambda client=None: [])

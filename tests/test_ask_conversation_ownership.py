@@ -37,8 +37,13 @@ class FakeConn:
         self.embedding_started = False
 
     async def fetchrow(self, sql, *args):
-        if sql.startswith("SELECT id FROM bots"):
-            return {"id": "bot-1"}
+        if sql.startswith("SELECT id, is_default, name, persona_prompt FROM bots"):
+            return {"id": "bot-1", "is_default": True, "name": "Assistant", "persona_prompt": None}
+        if sql.startswith("SELECT id, bot_id FROM conversations"):
+            conversation_id, _tenant_id, _user_id = args
+            if conversation_id in self.owned:
+                return {"id": conversation_id, "bot_id": "bot-1"}
+            return None
         if sql.startswith("INSERT INTO conversations"):
             self.inserted_conversations.append(
                 {"tenant_id": args[0], "bot_id": args[1], "user_id": args[2]}
@@ -47,9 +52,6 @@ class FakeConn:
         raise AssertionError(f"unexpected fetchrow: {sql}")
 
     async def fetchval(self, sql, *args):
-        if sql.startswith("SELECT id FROM conversations"):
-            conversation_id, _tenant_id, _user_id = args
-            return conversation_id if conversation_id in self.owned else None
         raise AssertionError(f"unexpected fetchval: {sql}")
 
     async def fetch(self, sql, *args):
